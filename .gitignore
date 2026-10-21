@@ -1,0 +1,23 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+.env
+
+# Local data (never commit)
+db.sqlite3
+media/
+STDOUT
+
+# Runtime artefacts of the RPA bots
+rpa_bots/application_runs/
+rpa_bots/browser_profile/
+rpa_bots/resume_sources.json
+rpa_bots/output.xml
+rpa_bots/log.html
+rpa_bots/report.html
+rpa_bots/selenium-screenshot-*.png
+
+# Frontend
+frontend/node_modules/
+frontend/dist/

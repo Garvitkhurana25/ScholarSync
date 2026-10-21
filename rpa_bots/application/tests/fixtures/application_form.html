@@ -1,0 +1,54 @@
+<!doctype html>
+<html><head><title>Python Django Intern - ABC Technologies</title></head>
+<body>
+<h1>Apply: Python Django Intern</h1>
+<form id="apply" onsubmit="event.preventDefault(); document.getElementById('done').style.display='block'; return false;">
+  <label for="fn">Full Name *</label>
+  <input id="fn" type="text" name="applicant" required>
+
+  <label>Email <input type="email" name="candidate_email" required></label>
+
+  <label for="ph">Phone</label>
+  <input id="ph" type="tel" name="contact_number">
+
+  <div>Which university do you study at?</div>
+  <input type="text" name="q_uni">
+
+  <input type="text" name="degree_program" placeholder="Degree">
+
+  <label for="gy">Graduation year</label>
+  <select id="gy" name="gradYear">
+    <option value="">Select</option><option>2025</option><option>2026</option><option>2027</option>
+  </select>
+
+  <label for="gh">GitHub profile</label>
+  <input id="gh" type="url" name="gh_url">
+
+  <label for="sk">Key skills</label>
+  <textarea id="sk" name="skills_text"></textarea>
+
+  <label for="res">Upload your resume</label>
+  <input id="res" type="file" name="resume" style="display:none">
+
+  <label for="why">Why should we hire you?</label>
+  <textarea id="why" name="cover_letter"></textarea>
+
+  <label for="ctc">Expected stipend (per month)</label>
+  <input id="ctc" type="text" name="expected_ctc">
+
+  <fieldset>
+    <legend>Are you willing to relocate?</legend>
+    <label><input type="radio" name="relocate" value="yes"> Yes</label>
+    <label><input type="radio" name="relocate" value="no"> No</label>
+  </fieldset>
+
+  <label><input type="checkbox" name="agree"> I agree to the terms and conditions</label>
+
+  <!-- honeypot: invisible to people, must never be filled -->
+  <input type="text" name="website_hp" style="display:none">
+
+  <button type="button" id="cancel">Cancel</button>
+  <button type="submit" id="submit">Submit Application</button>
+</form>
+<div id="done" style="display:none">Thank you! Your application has been submitted.</div>
+</body></html>

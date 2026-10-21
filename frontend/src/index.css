@@ -1,0 +1,112 @@
+@import "tailwindcss";
+
+@theme {
+  /* ── Dark Academia · espresso & gold ─────────────────────── */
+  --color-paper: #14100b; /* app background — deep espresso */
+  --color-paper-2: #1d1710; /* subtle section tint */
+  --color-linen: #211913; /* raised card surface */
+  --color-field: #1a130c; /* recessed input surface */
+
+  /* Cream ink text */
+  --color-ink: #f0e4cc; /* headings / primary text */
+  --color-ink-700: #d4c0a1; /* secondary text */
+  --color-ink-500: #a28b68; /* muted text */
+  --color-ink-400: #7c6a4d; /* faint text / placeholders */
+
+  /* Gold accent (was terracotta) */
+  --color-terra-600: #b07d2c; /* deep gold */
+  --color-terra-500: #c8902f; /* gold */
+  --color-terra-400: #d9a64c; /* bright gold */
+  --color-terra-200: #6b5220; /* gold border on dark */
+  --color-terra-100: #4a3a1c; /* gold chip surface */
+  --color-terra-50: #33291a; /* soft gold tint */
+
+  /* Sage (positive / success) */
+  --color-sage-600: #7f9a54;
+  --color-sage-500: #93ad68;
+  --color-sage-200: #3a4426;
+  --color-sage-100: #2c3420;
+
+  /* Rust (danger / errors) */
+  --color-rust-500: #d96a55;
+  --color-rust-200: #5c2b22;
+  --color-rust-100: #3a201a;
+
+  /* Honey (warnings / amber) */
+  --color-honey-600: #c98a1b;
+  --color-honey-500: #e0a83c;
+  --color-honey-200: #6b531f;
+  --color-honey-100: #46361a;
+
+  /* Warm hairlines */
+  --color-hairline: #382c1a;
+
+  /* Serif for display / headings */
+  --font-serif: "Georgia", "Iowan Old Style", "Palatino Linotype",
+    "Times New Roman", serif;
+}
+
+html {
+  color-scheme: dark; /* native controls (select arrows, pickers) follow the theme */
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(1100px 720px at 88% -8%, rgba(216, 166, 76, 0.09), transparent 60%),
+    radial-gradient(900px 680px at -8% 108%, rgba(216, 166, 76, 0.06), transparent 55%),
+    var(--color-paper);
+  color: var(--color-ink);
+  font-family: system-ui, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Editorial touch: headings set in the serif */
+h1,
+h2,
+h3 {
+  font-family: var(--font-serif);
+  letter-spacing: -0.01em;
+}
+
+::placeholder {
+  color: var(--color-ink-400);
+  opacity: 1;
+}
+
+::selection {
+  background: var(--color-terra-500);
+  color: var(--color-paper);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-terra-400);
+  outline-offset: 2px;
+}
+
+/*
+ * Dark Academia: every hardcoded `bg-white` in this app is a form field
+ * (input / select / textarea), so remap it to the recessed input surface
+ * instead of leaving glaring white wells on the dark theme.
+ */
+.bg-white {
+  background-color: var(--color-field);
+}
+
+/* Slim, warm scrollbars (WebKit/Blink) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-terra-200) transparent;
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-terra-200);
+  border-radius: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}

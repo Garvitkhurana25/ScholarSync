@@ -1,0 +1,11 @@
+Django==6.0.7
+djangorestframework==3.17.1
+django-cors-headers==4.9.0
+requests==2.34.2
+robotframework==7.4.2
+robotframework-requests==0.9.7
+robotframework-seleniumlibrary==6.9.0
+selenium==4.46.0
+pypdf==6.14.2
+pdfplumber==0.11.10
+python-docx==1.2.0
