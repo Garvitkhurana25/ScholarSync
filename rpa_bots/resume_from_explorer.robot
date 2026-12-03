@@ -76,4 +76,4 @@ Upload Resume Via Profile
     Choose File    css=input[type=file]    ${resume_path}
     Wait Until Element Is Enabled    xpath=//button[contains(text(),'Upload Resume')]    timeout=20s
     Click Element    xpath=//button[contains(text(),'Upload Resume')]
-    Wait Until Page Contains    uploaded and processed    timeout=30s
+    Wait Until Page Contains    uploaded and processed    timeout=90s

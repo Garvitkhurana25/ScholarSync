@@ -329,3 +329,13 @@ class DemoSiteTests(TestCase):
     @override_settings(ENABLE_DEMO_SITES=False)
     def test_disabled_outside_development(self):
         self.assertEqual(self.client.get('/demo-sites/acme/').status_code, 404)
+
+
+class ResumeRequiredTests(AutoApplyCase):
+    def test_one_click_is_refused_without_a_profile_resume(self):
+        self.profile.resume.delete(save=True)
+        res, launch = self.start([demo('acme').pk])
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.json()['error'], 'Please upload your resume in your profile.')
+        launch.assert_not_called()
+        self.assertEqual(InternshipApplication.objects.count(), 0)

@@ -329,3 +329,36 @@ def admin_application_logs_view(request, pk):
                     'requires_review': f.requires_review, 'filled': f.filled}
                    for f in application.fields.all()],
     })
+
+
+# ---------------------------------------------------------------------------
+# Data export (Excel / PDF)
+# ---------------------------------------------------------------------------
+
+
+@api_view(['GET'])
+@permission_classes([IsAdminUser])
+def admin_export_view(request):
+    """Download the admin report: ``?fmt=xlsx|pdf[&sections=a,b]``.
+
+    ``GET ?options=1`` lists the exportable sections for the dialog.
+    """
+    from django.http import HttpResponse
+
+    from api.services import export as export_service
+
+    if request.query_params.get('options'):
+        return Response({
+            'formats': [{'id': 'xlsx', 'label': 'Excel (.xlsx)'}, {'id': 'pdf', 'label': 'PDF'}],
+            'sections': [{'id': k, 'label': v[0], 'description': v[1]} for k, v in export_service.SECTIONS.items()],
+        })
+    try:
+        sections = export_service.parse_sections(request.query_params.get('sections', ''))
+        data, content_type, filename = export_service.export_file(
+            request.query_params.get('fmt', ''), sections, request.user.get_username())
+    except export_service.ExportError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    response = HttpResponse(data, content_type=content_type)
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    response['Cache-Control'] = 'no-store'
+    return response

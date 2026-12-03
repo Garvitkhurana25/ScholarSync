@@ -39,11 +39,12 @@ LinkedIn, portfolio) and optionally **Saved answers**.
 
 ## How resume data is used
 
-* **Which file:** the application defaults to the resume uploaded on the profile; if there is
-  none, to the best file in the configured resume folders. The existing heuristic is reused
-  (`api/services/resume_source.py`): names containing `resume`/`cv` first, then non-certificate
-  files, certificates/marksheets last. *Change Resume* lists the ranked candidates; a path outside
-  the student's folders is rejected.
+* **Which file:** only the resume uploaded to the student's profile is used by default. If none
+  has been uploaded, **no resume is selected** and the workspace says "Please upload your resume in
+  your profile" (starting the automation and one-click apply are refused). A file from the resume
+  folders is used only if the student picks it with *Change Resume*; that list is ranked by the
+  existing heuristic (`api/services/resume_source.py`): names containing `resume`/`cv` first, then
+  non-certificate files, certificates/marksheets last. A path outside the student's folders is rejected.
 * **What is read:** the existing parser's structured `resume_keywords` (technical skills,
   experience/projects keywords). No second parser exists.
 * **Candidate object:** `api/services/candidate.py::build_candidate()` — name, first/last name,

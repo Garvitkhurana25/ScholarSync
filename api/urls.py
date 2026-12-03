@@ -7,6 +7,7 @@ from .views_admin import (
     admin_application_logs_view,
     admin_applications_view,
     admin_bots_run_view,
+    admin_export_view,
     admin_notifications_view,
     admin_opportunities_view,
     admin_opportunity_detail_view,
@@ -98,6 +99,7 @@ urlpatterns = [
     # Staff-only admin panel (separate from Django's /admin/ site).
     path('admin/stats/', admin_stats_view, name='admin-stats'),
     path('admin/bot-runs/', admin_bot_runs_view, name='admin-bot-runs'),
+    path('admin/export/', admin_export_view, name='admin-export'),
     path('admin/applications/', admin_applications_view, name='admin-applications'),
     path('admin/applications/<int:pk>/logs/', admin_application_logs_view, name='admin-application-logs'),
     path('admin/bots/run/', admin_bots_run_view, name='admin-bots-run'),

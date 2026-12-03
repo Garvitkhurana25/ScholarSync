@@ -17,7 +17,7 @@ from rest_framework.response import Response
 from api.models import Notification, StudentProfile
 from django.middleware.csrf import get_token
 from api.serializers import NotificationSerializer, StudentProfileSerializer
-from api.services.matching import match_student
+from api.services.matching import match_student_background
 from api.services.resume import (
     ALLOWED_EXTENSIONS,
     MAX_FILE_SIZE,
@@ -119,7 +119,7 @@ def profile_view(request):
     # Only re-scan existing opportunities when the criteria actually changed.
     if (profile.skills != old_skills or profile.preferred_opportunity_types != old_types
             or profile.resume_keywords != old_keywords):
-        match_student(profile)
+        match_student_background(profile)
 
     return Response(serializer.data)
 
@@ -197,10 +197,11 @@ def resume_upload_view(request):
     # Fill blank profile details (phone, email, links, education...) from the resume.
     filled = apply_contact_details(profile, extract_contact_details(raw_text, links))
 
-    # Re-run matching so internship/scholarship alerts appear from the
-    # resume-derived keywords. force=True: a resume (re)upload re-alerts
-    # every matching opportunity, even ones already notified/read.
-    match_student(profile, force=True)
+    # Re-run matching from the resume-derived keywords. Only NEW matches are
+    # alerted/emailed; already-notified ones (read or not) are left alone and
+    # alerts that no longer apply are cleared (sync). Runs in the background
+    # because emails are sent one by one.
+    match_student_background(profile, sync=True)
 
     return Response({**StudentProfileSerializer(profile).data, 'autofilled': filled})
 
@@ -353,7 +354,7 @@ def resume_fetch_view(request):
         'resume_source_path', 'resume_source_modified',
     ])
 
-    match_student(profile, force=True)
+    match_student_background(profile, sync=True)
 
     return Response({**StudentProfileSerializer(profile).data,
                      'success': True, 'picked_file': path})
@@ -402,6 +403,7 @@ def resume_fetch_bot_view(request):
         return Response({'error': 'A resume fetch is already in progress.'},
                         status=status.HTTP_400_BAD_REQUEST)
     result = None
+    processed_before = profile.resume_processed_at
     try:
         # folders + session + CSRF token for the bot (the robot suite requires all three)
         write_bot_config(profile, session_key, request.COOKIES.get('csrftoken') or get_token(request))
@@ -416,7 +418,13 @@ def resume_fetch_bot_view(request):
     finally:
         _RESUME_BOT_LOCK.release()
 
-    if result.returncode != 0:
+    # The robot can exit non-zero after the upload went through (e.g. it gave up
+    # waiting for the confirmation text). The upload endpoint stamps
+    # resume_processed_at, so a newer stamp means the resume really was processed.
+    profile.refresh_from_db()
+    uploaded = (profile.resume_processed_at is not None
+                and profile.resume_processed_at != processed_before)
+    if result.returncode != 0 and not uploaded:
         return Response({'error': 'The resume bot failed. '
                                   'Check rpa_bots/output.xml for details.'},
                         status=status.HTTP_400_BAD_REQUEST)

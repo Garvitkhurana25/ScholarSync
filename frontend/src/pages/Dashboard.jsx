@@ -78,7 +78,7 @@ export default function Dashboard() {
               <span className="text-xs text-ink-500">opportunity type{typeCount === 1 ? '' : 's'}</span>
             </span>
             <span className="inline-flex items-center gap-2.5 rounded-full border border-hairline bg-paper/50 px-4 py-1.5 text-xs text-ink-500">
-              ✦ refreshed nightly by bots
+              ✦ collected automatically by RPA bots
             </span>
           </div>
         )}

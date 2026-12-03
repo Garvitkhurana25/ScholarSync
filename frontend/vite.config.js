@@ -17,7 +17,8 @@ export default defineConfig({
     proxy: {
       // Forward API calls to Django so the SPA shares an origin with the
       // backend (session cookies + CSRF work cleanly in development).
-      '/api': 'http://127.0.0.1:8000',
+      // Override with VITE_API_PROXY to point the dev server at another backend.
+      '/api': process.env.VITE_API_PROXY || 'http://127.0.0.1:8000',
     },
   },
 })

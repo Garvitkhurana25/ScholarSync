@@ -24,7 +24,7 @@ export default function AuthShell({ title, subtitle, children }) {
         </blockquote>
         <div className="flex items-center gap-2 text-terra-400/70">
           <span className="h-px w-8 bg-terra-400/50" />
-          <span className="text-xs">✦ curated by daily bots</span>
+          <span className="text-xs">✦ collected automatically by RPA bots</span>
         </div>
       </div>
 

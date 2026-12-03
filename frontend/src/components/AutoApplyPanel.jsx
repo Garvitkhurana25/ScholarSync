@@ -96,6 +96,7 @@ export default function AutoApplyPanel() {
   }
 
   const autoOn = profile.auto_apply_enabled !== false
+  const hasResume = Boolean(profile.resume)
   const confirmOn = profile.require_confirmation !== false
 
   return (
@@ -128,8 +129,8 @@ export default function AutoApplyPanel() {
         <p className="mt-4 text-sm text-ink-500">Loading…</p>
       ) : items.length === 0 ? (
         <p className="mt-4 text-sm text-ink-500">
-          No matched internships with a supported application page yet. Run{' '}
-          <code className="text-terra-400">python manage.py seed_demo_internships</code> for demo pages.
+          No matched internships with a supported application page yet. 
+          {/* <code className="text-terra-400">python manage.py seed_demo_internships</code> for demo pages. */}
         </p>
       ) : (
         <>
@@ -155,7 +156,9 @@ export default function AutoApplyPanel() {
                   </div>
                   <dl className="mt-3 space-y-1 text-sm">
                     <div className="flex gap-2"><dt className="w-20 text-ink-400">Website</dt><dd className="text-ink">{item.auto_apply.label}</dd></div>
-                    <div className="flex gap-2"><dt className="w-20 text-ink-400">Resume</dt><dd className="text-ink">{app?.resume_name || 'Your profile resume'}</dd></div>
+                    <div className="flex gap-2"><dt className="w-20 text-ink-400">Resume</dt><dd className={hasResume ? 'text-ink' : 'text-rust-500'}>
+                      {hasResume ? (app?.resume_name || 'Your profile resume') : 'Please upload your resume in your profile'}
+                    </dd></div>
                   </dl>
                   <div className="mt-3"><MatchScore score={item.match.score} compact /></div>
                   {app?.error_message && ['failed', 'blocked'].includes(app.status) && (
@@ -170,7 +173,7 @@ export default function AutoApplyPanel() {
                     ) : (
                       <button
                         type="button"
-                        disabled={busy || !autoOn || BUSY(app)}
+                        disabled={busy || !autoOn || !hasResume || BUSY(app)}
                         onClick={() => start([item.id])}
                         className="rounded-md bg-linear-to-r from-terra-600 to-terra-500 px-4 py-2 text-sm font-semibold text-paper transition hover:from-terra-500 hover:to-terra-400 disabled:cursor-not-allowed disabled:opacity-50"
                       >

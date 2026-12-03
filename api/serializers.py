@@ -137,7 +137,7 @@ def serialize_application(application, detail=True):
         'resume': {
             'name': application.resume_name,
             'source': application.resume_source,
-            'selected': bool(application.resume_path),
+            'selected': svc.resume_is_usable(application),
             'uploaded': application.resume_uploaded,
         },
         'candidate': candidate,

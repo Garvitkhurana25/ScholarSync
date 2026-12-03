@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
 import os
+import sys
 
 from pathlib import Path
 
@@ -201,3 +202,7 @@ MAX_AUTO_APPLY_BATCH = int(os.getenv('MAX_AUTO_APPLY_BATCH', '3'))
 # Which launcher runs an application: 'python' (rpa_bots.application.runner) or
 # 'robot' (rpa_bots/auto_apply.robot, same bot through Robot Framework keywords).
 APPLICATION_RUNNER = os.getenv('APPLICATION_RUNNER', 'python')
+
+# Alert matching after a resume upload / profile change sends one email per match,
+# which can take minutes - run it in a background thread (inline during tests).
+MATCH_ASYNC = os.getenv('MATCH_ASYNC', 'true').lower() == 'true' and 'test' not in sys.argv

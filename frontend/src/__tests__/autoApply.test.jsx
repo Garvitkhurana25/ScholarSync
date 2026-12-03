@@ -9,11 +9,9 @@ import Applications from '../pages/Applications'
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn() } }))
 
 const updateProfile = vi.fn().mockResolvedValue({})
+const auth = vi.hoisted(() => ({ profile: {} }))
 vi.mock('../context/AuthContext', () => ({
-  useAuth: () => ({
-    user: { username: 'asha', profile: { auto_apply_enabled: true, require_confirmation: true } },
-    updateProfile,
-  }),
+  useAuth: () => ({ user: { username: 'asha', profile: auth.profile }, updateProfile }),
 }))
 
 const internship = (over = {}) => ({
@@ -33,6 +31,7 @@ const renderHistory = () => render(<MemoryRouter><Applications /></MemoryRouter>
 
 beforeEach(() => {
   vi.clearAllMocks()
+  auth.profile = { auto_apply_enabled: true, require_confirmation: true, resume: 'resumes/asha.pdf' }
 })
 
 describe('Auto Apply panel', () => {
@@ -78,6 +77,14 @@ describe('Auto Apply panel', () => {
     renderPanel()
     expect(await screen.findByText(/Reason: Submit button not found/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+
+  it('asks the student to upload a resume and does not allow applying without one', async () => {
+    auth.profile = { auto_apply_enabled: true, require_confirmation: true, resume: null }
+    api.get.mockResolvedValue([internship()])
+    renderPanel()
+    expect(await screen.findByText('Please upload your resume in your profile')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Apply Automatically' })).toBeDisabled()
   })
 
   it('shows an API error from starting', async () => {

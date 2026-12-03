@@ -5,12 +5,18 @@ Matching is deliberately simple and explainable:
   * at least ``MATCH_MIN_KEYWORDS`` of the student's skill keywords must
     appear (substring) in the opportunity's title/description/eligibility.
 """
+import logging
 import re
+import threading
 
+from django.conf import settings
+from django.db import connections
 from django.utils import timezone
 
 from api.models import Notification, Opportunity, StudentProfile
 from api.services.notifications import send_notification_email
+
+logger = logging.getLogger(__name__)
 
 # Number of keyword hits required for a match.
 MATCH_MIN_KEYWORDS = 1
@@ -88,16 +94,25 @@ def match_new_opportunity(opportunity):
             create_and_send(profile, opportunity)
 
 
-def match_student(profile, force=False):
+def match_student(profile, force=False, sync=False):
     """Called after a profile changes: scan existing active opportunities.
 
-    ``force=True`` (resume add/update) re-alerts every matching opportunity,
-    even ones already notified; otherwise only genuinely new pairs alert.
+    Only genuinely new (student, opportunity) pairs get an alert + email; pairs
+    that were already notified are left exactly as they are (a read alert stays
+    read). ``force=True`` re-alerts every match anyway (not used by the app).
+
+    ``sync=True`` (resume re-run) also clears alerts that are no longer
+    required - opportunities that stopped matching or are no longer active - so
+    the student sees only current alerts.
     """
     opportunities = Opportunity.objects.filter(status='active', is_active=True)
+    matched_ids = []
     for opportunity in opportunities:
         if matches(profile, opportunity):
+            matched_ids.append(opportunity.pk)
             create_and_send(profile, opportunity, force=force)
+    if sync:
+        profile.notifications.exclude(opportunity_id__in=matched_ids).delete()
 
 
 # --- Resume-to-internship compatibility -------------------------------------
@@ -161,3 +176,43 @@ def score_internship(profile, opportunity):
         'missing': shown[2],
         'required': shown[3],
     }
+
+
+# --- Background matching -----------------------------------------------------
+# Matching a profile against hundreds of opportunities sends one alert email per
+# match. Done inside a web request that takes minutes (and made the resume bot
+# time out), so views hand it to a worker thread and return immediately.
+
+_running = set()
+_running_lock = threading.Lock()
+
+
+def match_student_background(profile, force=False, sync=False):
+    """Run ``match_student`` without blocking the caller.
+
+    Runs inline when ``settings.MATCH_ASYNC`` is false (tests, management
+    commands). A profile that is already being matched is not started twice.
+    """
+    if not getattr(settings, 'MATCH_ASYNC', False):
+        match_student(profile, force=force, sync=sync)
+        return None
+
+    profile_id = profile.pk
+    with _running_lock:
+        if profile_id in _running:
+            return None
+        _running.add(profile_id)
+
+    def work():
+        try:
+            match_student(StudentProfile.objects.get(pk=profile_id), force=force, sync=sync)
+        except Exception:  # never let a worker thread die silently
+            logger.exception('Background matching failed for profile %s', profile_id)
+        finally:
+            with _running_lock:
+                _running.discard(profile_id)
+            connections.close_all()
+
+    thread = threading.Thread(target=work, name=f'match-profile-{profile_id}', daemon=True)
+    thread.start()
+    return thread

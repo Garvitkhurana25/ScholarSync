@@ -13,6 +13,7 @@ from django.utils import timezone
 from api.models import (
     ApplicationField, ApplicationLog, InternshipApplication, Opportunity, StudentProfile,
 )
+from api.serializers import serialize_application
 from api.services import applications as svc
 from api.services.candidate import build_candidate
 from api.services.internship_meta import describe
@@ -250,7 +251,21 @@ class ResumeAssociationTests(AppTestCase):
         self.assertEqual(app.resume_source, 'profile')
         self.assertEqual(app.resume_path, profile.resume.path)
 
-    def test_falls_back_to_best_resume_on_disk(self):
+    def test_no_profile_resume_means_no_resume_is_selected(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        with open(os.path.join(folder, 'Asha_CV.pdf'), 'wb') as fh:
+            fh.write(b'x')
+        _, profile = self.make_student(resume=False, resume_folder=folder)   # a good resume sits in the folder
+        app = svc.get_or_create_application(profile, make_internship())[0]
+        self.assertEqual((app.resume_source, app.resume_path, app.resume_name), ('', '', ''))
+        data = serialize_application(app)
+        self.assertFalse(data['resume']['selected'])
+        with self.assertRaises(svc.ApplicationError) as ctx:
+            svc.start_automation(app)
+        self.assertEqual(ctx.exception.message, 'Please upload your resume in your profile.')
+
+    def test_disk_resume_is_used_only_when_the_student_chooses_it(self):
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
         for name in ('certificate_python.pdf', 'Asha_CV.pdf', 'notes.pdf'):
@@ -258,6 +273,8 @@ class ResumeAssociationTests(AppTestCase):
                 fh.write(b'x')
         _, profile = self.make_student(resume=False, resume_folder=folder)
         app = svc.get_or_create_application(profile, make_internship())[0]
+        self.assertEqual(app.resume_path, '')                       # nothing picked automatically
+        svc.select_resume(app, 'disk')                              # the student chooses a file from their folders
         self.assertEqual((app.resume_source, app.resume_name), ('disk', 'Asha_CV.pdf'))
 
     def test_ranking_prefers_resume_names_and_avoids_certificates(self):
@@ -639,3 +656,25 @@ class AdminApplicationTests(AppTestCase):
         self.assertIn('Form detected', [entry['message'] for entry in logs['logs']])
         self.assertEqual(logs['fields'][0]['mapped_to'], 'candidate.email')
         self.assertNotIn('value', logs['fields'][0])
+
+
+class StaleResumeTests(AppTestCase):
+    def test_a_saved_resume_that_is_gone_or_no_longer_the_students_is_not_shown_as_selected(self):
+        user, profile = self.make_student()
+        app = svc.get_or_create_application(profile, make_internship())[0]
+        self.assertTrue(svc.resume_is_usable(app))
+        self.assertTrue(serialize_application(app)['resume']['selected'])
+
+        profile.resume.delete(save=True)                # the student removed their resume
+        app.refresh_from_db()
+        self.assertFalse(svc.resume_is_usable(app))
+        self.assertFalse(serialize_application(app)['resume']['selected'])
+        with self.assertRaises(svc.ApplicationError) as ctx:
+            svc.start_automation(app)
+        self.assertEqual(ctx.exception.message, 'Please upload your resume in your profile.')
+
+    def test_missing_file_is_not_usable(self):
+        user, profile = self.make_student()
+        app = svc.get_or_create_application(profile, make_internship())[0]
+        app.resume_source, app.resume_path = 'disk', os.path.join(tempfile.gettempdir(), 'nope-123.pdf')
+        self.assertFalse(svc.resume_is_usable(app))

@@ -1,0 +1,1030 @@
+=====================================================================================
+ SCHOLARSYNC - COMPLETE EXPLANATION + VIVA PREPARATION
+ (English + Hinglish + "no mercy" external-faculty questions with answers)
+=====================================================================================
+
+HOW TO USE THIS FILE
+--------------------
+  PART A  - Full explanation in English (read this first, top to bottom)
+  PART B  - Same explanation in Hinglish (for speaking / revision)
+  PART C  - Ruthless viva questions with answers (English + Hinglish one-liner)
+  PART D  - What to do when a question comes that you have NOT prepared
+  PART E  - Weak points you must admit yourself before the faculty finds them
+  PART F  - Cheat sheet (numbers, commands, demo checklist)
+
+RULE NUMBER ONE FOR THE VIVA: never claim something the project does not do.
+Every answer below was written from the real code. If the faculty asks "does it do X?"
+and X is not in this file, say "not implemented, here is how I would build it" -
+that is a strong answer. Bluffing is the weakest answer.
+
+
+#####################################################################################
+# PART A - FULL EXPLANATION (ENGLISH)
+#####################################################################################
+
+A1. ONE-MINUTE PITCH
+--------------------
+ScholarSync is a system that finds internships and scholarships for a student,
+tells the student about the ones that suit them, and then helps them apply.
+
+  1. Software robots (RPA) visit job/scholarship websites every day and collect listings.
+  2. A Django backend cleans the data, removes duplicates, and stores it.
+  3. The student uploads a resume. The system reads skills and contact details from it.
+  4. Listings are matched to the student; alerts appear in the web app and go by email.
+  5. For an internship the student can "Apply with ScholarSync": a visible Chrome window opens
+     the application form, fills it from the profile/resume, uploads the resume, validates it,
+     and submits it - after the student's approval (or automatically if the student switches
+     "Require confirmation" off). Everything is logged and screenshotted.
+
+Three parts: RPA layer (Robot Framework + Selenium + Python), backend (Django + DRF),
+frontend (React + Vite + Tailwind).
+
+
+A2. PROBLEM STATEMENT
+---------------------
+  - Opportunities are spread over many websites; checking all daily is slow.
+  - Most listings are irrelevant to a given student.
+  - Deadlines are missed; nobody tells the student in time.
+  - Applying means typing the same data into every form and uploading the same resume again.
+  - Manual typing causes mistakes and there is no record of what was sent.
+ScholarSync automates discovery, matching, alerting and the repetitive part of applying,
+and keeps the student in control of anything important.
+
+
+A3. ARCHITECTURE (THREE TIERS)
+------------------------------
+   Websites --> [RPA bots] --HTTP--> [Django REST backend + SQLite] <--HTTP--> [React SPA]
+                                              ^
+                  [Application runner (Chrome)] -- bot token, loopback only --+
+
+  RPA layer      : drives real browsers; never touches the database directly.
+  Backend        : the single source of truth - validation, rules, state machine, storage,
+                   alerts, email, permissions.
+  Frontend       : screens only; talks to /api/*.
+WHY the bots do not write to the database: all rules (cleaning, dedupe, status transitions,
+permissions) live in ONE place. Bots can be replaced without touching business logic.
+
+
+A4. FRAMEWORKS / TECHNOLOGIES AND WHY EACH ONE
+-----------------------------------------------
+  Python 3.14       : one language for backend, bots, parsing and tests.
+  Django 6          : ORM, migrations, auth, sessions, admin, management commands.
+  Django REST Framework : JSON API (function-based @api_view views, serializers, permissions).
+  SQLite            : zero-setup database for development (ORM keeps it portable to PostgreSQL).
+  React 19 + Vite 8 : fast component-based single-page app and dev server (proxy to Django).
+  React Router 7    : client-side routes (/internships, /applications, /admin ...).
+  Tailwind CSS 4    : utility-class styling, theme tokens in index.css (dark academia theme).
+  Robot Framework 7 : keyword-driven RPA framework - readable test-case-style bot scripts.
+  SeleniumLibrary   : Robot's wrapper over Selenium to drive Chrome (Open Browser, Click ...).
+  Selenium 4        : browser automation engine. Selenium Manager downloads the chromedriver.
+  RequestsLibrary   : Robot library for plain HTTP (used by the FreshersNow scraper and the
+                      bots' calls to /api/ingest/).
+  requests          : Python HTTP client (link verification, runner -> backend).
+  pypdf, python-docx: read text and hyperlinks from PDF/DOCX resumes.
+  ctypes (Win32)    : used by windows_explorer.py to control the real Windows File Explorer
+                      with no third-party GUI library.
+  Windows Task Scheduler (schtasks): daily scheduling of the scrapers.
+  Vitest + Testing Library, unittest/Django TestCase + headless Chrome: tests.
+  ESLint            : frontend lint (React hooks rules).
+
+
+A5. EVERY WORKFLOW IN DETAIL
+============================
+
+--- WORKFLOW 1: COLLECTING LISTINGS (SCRAPERS) ---
+Trigger: `python manage.py run_bots`, the Admin "Bot Runs" tab, or the daily scheduled task.
+  run_bots.py:
+    1. Checks whether the Django API is up; if not, starts `runserver` temporarily.
+    2. Runs each suite with robot.exe (one process per source).
+    3. Runs housekeeping.robot afterwards.
+    4. Stops the server only if it started it.
+  Each scrape suite (Robot Framework):
+    1. Create Api Session  (RequestsLibrary session to http://127.0.0.1:8000)
+    2. Open Browser (Chrome) on the listing page
+    3. Wait Until Element Is Visible on the listing selector (30 s). If the selector never
+       appears (blocked / login wall / layout changed) the suite logs it and posts NOTHING.
+    4. Get WebElements -> pass the elements to a Python keyword in site_parsers.py
+       (parse_*_cards) which extracts title, link, company, stipend.
+    5. Post Ingest Batch -> POST /api/ingest/ with {"source": "...", "items": [...]}
+WHY the parsing is in Python and not in the .robot file: selectors change often; keeping them
+in one Python file makes a fix one edit and lets us unit-test parsers.
+
+--- WORKFLOW 2: INGEST, CLEANING, DE-DUPLICATION ---
+  POST /api/ingest/ -> services/ingest.py
+    - clean_record(): trims/collapses whitespace, forces https:// on links, parses deadline in
+      8 date formats, maps type to Internship/Scholarship, rejects a record with no title,
+      no link or unknown type.
+    - get_or_create on application_link (UNIQUE column) = deduplication.
+    - BotRun row records: found / saved / duplicates / errors / status (success/partial/failed).
+    - After saving, every active student profile is checked against each NEW opportunity;
+      matching ones get a notification + email.
+    - An EMPTY batch is rejected with HTTP 400 (so a broken selector cannot fake success).
+  Source specific tricks (site_parsers.py):
+    - Indeed: links carry a per-session token; _indeed_canonical keeps only the "jk" job key so
+      the same job is not saved again on every run.
+    - LinkedIn: the visible card text is often hidden by the login wall, but the URL slug
+      contains title and company, so _linkedin_slug extracts them from the URL.
+
+--- WORKFLOW 3: MATCHING AND ALERTS ---
+Two different things (do not mix them up in the viva):
+  (a) ALERT MATCHING  - services/matching.py: matches()
+      A student matches an opportunity if (type is in the student's preferred types) AND at least
+      one student keyword appears (substring) in the opportunity's title/description/eligibility.
+      Keywords = typed skills + skills/keywords from the resume.
+  (b) MATCH SCORE for internships - score_internship()
+      Finds the technical skills mentioned in the listing (using the resume parser's skill list,
+      with word boundaries). Student has the skill = 1 point; skill only mentioned somewhere in the
+      resume text = 0.5 ("weak"); otherwise "missing". Score = 100 * points / required skills.
+      If the listing names no skills: fallback 40 + 15 per keyword hit (max 95), 0 for no overlap.
+  Alerts: Notification row (unique per student+opportunity) + email through EmailSettings (SMTP)
+  or the console backend.
+  Resume re-run rules: only NEW matches are alerted and emailed; read alerts stay read; alerts
+  that no longer match (or whose opportunity expired) are deleted. The heavy part runs in a
+  background thread because sending hundreds of emails inside a web request took minutes.
+
+--- WORKFLOW 4: THE RESUME WORKFLOW (VERY LIKELY VIVA TOPIC) ---
+4a. Manual upload
+    React Profile page -> POST /api/profile/resume/ (multipart)
+    services/resume.py:
+      validate_file()      : only .pdf/.docx, max 5 MB
+      extract_text()       : pypdf for PDF, python-docx for DOCX
+      preprocess_text()    : removes URLs/emails/punctuation, collapses spaces (for matching)
+      extract_resume_keywords(): section-aware: splits into Summary/Skills/Projects/Experience/
+                           Education by header lines; technical and soft skills from curated lists;
+                           frequency-ranked keywords from summary/projects/experience.
+      extract_contact_details(): regex + heuristics: email, phone, GitHub, LinkedIn (also read
+                           from PDF hyperlink annotations), name (2-4 word line near the contact
+                           line), city (segment of the "A | B | City | ..." line), latest
+                           degree, university, graduation year.
+      apply_contact_details(): fills ONLY blank profile fields (typed values are never overwritten
+                           unless the user clicks "Overwrite existing values").
+    Then matching runs in the background with "sync" rules (see Workflow 3).
+
+4b. Fetching the resume from a folder with the RPA bot ("Fetch latest resume from folder")
+    Step by step, exactly what happens:
+    1. Student clicks the button on the Profile page. React calls POST /api/profile/resume/run-bot/.
+    2. Django view resume_fetch_bot_view:
+         - works out the folders (primary folder + extra folders; Desktop by default),
+         - picks the best resume file with the heuristic in resume_source.py
+           (names with "resume"/"cv" first; then non-certificate files; certificates/marksheets
+           last; newest first inside a tier),
+         - cheap check: if that same file with the same modified time was already fetched, it
+           answers "already up to date" and does NOT open a browser,
+         - takes a non-blocking lock (only one resume bot at a time - it controls the real desktop),
+         - writes rpa_bots/resume_sources.json = {folders, session_key, csrf_token}.
+           The bot logs in by reusing the CALLER'S session, so no password is stored anywhere.
+         - runs:  python -m robot --outputdir rpa_bots rpa_bots/resume_from_explorer.robot
+           with a 180-second timeout.
+    3. resume_from_explorer.robot (Robot Framework):
+         Suite Setup  -> Load Resume Config File (windows_explorer.py) reads the JSON; FAILS
+                         with "missing authentication tokens" if session key or CSRF token is empty.
+         Find Latest Resume In Folders -> same picking heuristic as the backend (kept in sync).
+         Get Parent Dir  -> folder of the chosen file.
+         Open File Explorer -> starts a real explorer.exe window on that folder.
+         Grab File Path In Explorer -> windows_explorer.py drives the Explorer UI using Win32:
+                         Ctrl+L (focus address bar), paste the folder path (clipboard + Ctrl+V) and
+                         Enter, type the file name (Explorer type-ahead selects it), Ctrl+Shift+C
+                         (copy as path), read the clipboard. SAFETY NET: if any UI step fails the
+                         function returns the already-known path, so the upload still proceeds.
+         Close File Explorer -> posts WM_CLOSE to the window.
+         Upload Resume Via Profile -> Open Browser (Chrome) on http://localhost:5173;
+                         Add Cookie sessionid + csrftoken (so the browser is already "logged in"
+                         as the student); Go To /profile; wait for the file input;
+                         "Choose File" (Selenium sets the file directly - no OS file dialog);
+                         wait until "Upload Resume" button is enabled; click it;
+                         Wait Until Page Contains "uploaded and processed" (90 s).
+    4. The React page runs its normal upload (4a), so parsing/auto-fill/matching are identical.
+    5. Back in Django: the view looks at the robot's exit code. If the robot exited with an error
+       BUT the profile's resume_processed_at changed, the upload really happened, so it reports
+       success (this fixed a real bug: the robot used to time out while the server was still
+       emailing). It stores the source path + modified time so the next status check can say
+       "a newer resume was found".
+    Why File Explorer automation? It demonstrates desktop RPA (UI automation of a native
+    application, not just websites). A plain file read in Python would be simpler and faster -
+    be ready to say that honestly (see Part C).
+
+--- WORKFLOW 5: HOUSEKEEPING ---
+  housekeeping.robot uses Robot's Process library to run:
+    manage.py match_all    -> re-match every active profile (creates missing alerts)
+    manage.py verify_links -> GET every active application link; 404/410/unreachable = dead
+                              -> opportunity.status = expired. 403 is treated as alive because it
+                              usually means the site blocks bots, not that the job vanished.
+  Both record BotRun telemetry. Runs after the scrapers.
+
+--- WORKFLOW 6: SCHEDULING ---
+  manage.py schedule_bots --daily 09:30 creates a Windows Scheduled Task "ScholarSync Bots"
+  that runs run_bots.bat (only while the user is logged on, because Chrome/Explorer need the
+  real desktop). --remove deletes it.
+
+--- WORKFLOW 7: APPLY WITH SCHOLARSYNC (REVIEW-FIRST, ANY WEBSITE) ---
+  1. Internships page: GET /api/internships/matches/ -> relevant internships with backend score.
+  2. "Apply with ScholarSync" -> POST /api/applications/ (get-or-create; UNIQUE student+internship
+     so a second click returns the same application = duplicate protection).
+  3. Workspace page shows resume (can change), match with matched/missing skills, candidate data
+     (phone masked), additional questions (the student's own answers).
+  4. "Start Browser Automation" -> POST .../start-automation/ -> status Running -> backend
+     launches a separate runner process (Python, visible Chrome).
+  5. Runner: open page -> CAPTCHA/login check -> verify it is the intended page -> detect form ->
+     map fields -> fill safe fields -> upload resume -> report fields to the backend.
+  6. Fields that cannot be answered safely are "Needs Review". The student answers and confirms
+     them in the workspace; the answers are typed into the still-open browser.
+  7. Submit needs: status Ready + explicit approval (approved:true) + browser still open.
+     Only then does the backend queue a "submit" command that the runner executes.
+
+--- WORKFLOW 8: ONE-CLICK "APPLY AUTOMATICALLY" ---
+  Allowed only for URLs matching SUPPORTED_APPLICATION_SITES (public forms; no login, registration,
+  OTP, CAPTCHA). Currently 4 pages served by this project: acme, northwind, globex, securecorp
+  (securecorp shows a CAPTCHA to demonstrate BLOCKED).
+  1. POST /api/applications/start/ {internship_ids:[...up to 3]} -> each is checked:
+     supported site? already submitted? already running? Auto Apply switch on?
+  2. Applications are QUEUED and run strictly one after another (advance_queue()).
+  3. Backend composes answers from profile+resume facts (services/answers.py) and stores them.
+  4. Runner opens Chrome. Steps and screenshots: before_form -> (fill) -> form_filled ->
+     submission_result (or error).
+  5. Field mapping (field_mapper.py): every field gets signals - type, label, aria-label, name,
+     id, placeholder, nearby text - each with a weight; the highest decides; conflicting signals
+     lower the confidence. Auto-fill only if confidence >= 0.75 and the profile has a value.
+     Consent boxes, sensitive questions and consequential answers are never guessed.
+  6. Validation (validation.py): required fields really hold a value in the live page, e-mail and
+     phone format, resume attached, selects chosen. Anything wrong -> NEEDS_REVIEW and nothing is
+     submitted.
+  7. If "Require confirmation" is ON: status Ready, the student presses Submit. If OFF: the backend
+     sends the submit command itself.
+  8. Submit: finds the single submit button, clicks it, waits up to 12 s, looks for confirmation text
+     ("Thank you", "application received" ...), or server-side error text. Stores the confirmation,
+     a snapshot of what was submitted, screenshots, and a value-free activity log.
+  9. CAPTCHA/login found -> status BLOCKED, run stops, never bypassed.
+  Runner <-> backend: the runner gets a random token through its environment (only the SHA-256
+  hash is stored), polls GET .../command/ every ~2 s (this is also its heartbeat) and POSTs
+  progress to .../report/. These endpoints accept only loopback requests with a valid token.
+
+--- WORKFLOW 9: ADMIN PANEL ---
+  Staff only. Overview (counts, opportunities by source, recent bot runs), Bot Runs (start suites),
+  Applications (counts by status/source, failures, anonymised log view), Opportunities (review),
+  Users, Notifications, Settings (SMTP + test email).
+  Application views show NO names/emails/phones and no field values - only statuses, errors,
+  event logs.
+
+--- WORKFLOW 10: AUTHENTICATION AND SECURITY ---
+  Django session cookie + CSRF token (SPA calls /api/csrf/ first, sends X-CSRFToken). Passwords are
+  hashed by Django (PBKDF2). Every student endpoint filters by request.user.profile, so other
+  people's ids return 404. Resume "change" only accepts files inside the user's own folders.
+
+
+A6. ROBOT FILE BY FILE (rpa_bots/)
+==================================
+  internshala_internships.robot   SeleniumLibrary. Opens internshala.com/internships, waits for
+                                  job cards, parses up to 2 pages (clicks "next"), posts to ingest.
+  indeed_internships.robot        SeleniumLibrary. in.indeed.com search "internship" India, 2 pages.
+                                  If listings never appear (blocked), posts nothing.
+  linkedin_internships.robot      SeleniumLibrary. LinkedIn public jobs search. Often login-walled:
+                                  degrades to an empty batch. Uses URL-slug fallback for title/company.
+  hellointern_internships.robot   SeleniumLibrary. hellointern.com/internships anchors.
+  naukri_internships.robot        SeleniumLibrary. naukri.com/internship-jobs; may hit anti-bot page
+                                  and then posts nothing.
+  freshersnow_scholarships.robot  RequestsLibrary (NO browser). GET freshersnow.com/scholarships/
+                                  with a browser User-Agent, parse the article's links (~88), post.
+  housekeeping.robot              Process library. Runs match_all and verify_links.
+  resume_from_explorer.robot      SeleniumLibrary + windows_explorer.py. The resume bot (Workflow 4b).
+  auto_apply.robot                NEW. Robot keywords over the application bot (rpa_bots.application.
+                                  robot_library): Open Application Page, Detect Application Form,
+                                  Fill Student Information, Upload Resume, Fill Application Questions,
+                                  Validate Form, Capture Screenshot, Save Application Result,
+                                  Submit Application, Verify Submission, Wait For Commands.
+                                  Used when APPLICATION_RUNNER=robot.
+  auto_apply_bot.robot            OLD demo. Fills the SPA's mock scholarship/internship forms
+                                  (/external-app/...) with fixed values. Kept unchanged.
+  common.resource                 Shared keywords: Create Api Session, Post Ingest Batch.
+  site_parsers.py                 Python keywords that parse listing cards for each source.
+  windows_explorer.py             ctypes/Win32 keywords: open/close Explorer, grab path, pick resume.
+  resume_sources.json             written by the backend before each resume-bot run (folders +
+                                  session key + CSRF token).
+  application/ (package)          The application bot: application_bot.py (flow), form_detector.py
+                                  (JS that lists fields), field_mapper.py (classifier),
+                                  validation.py, resume_uploader.py, page_guard.py (CAPTCHA/login/
+                                  wrong page), browser_manager.py, runner.py (command loop),
+                                  adapters.py (per-site bots), backend_client.py, robot_library.py.
+
+COUNT OF AUTOMATIONS
+  Robot Framework suites (active): 10 = 6 scrapers (5 internship + 1 scholarship) + housekeeping +
+  resume bot + auto_apply.robot + auto_apply_bot.robot (old demo).
+  Python application runner: 1 (same bot as auto_apply.robot).
+  Command-line jobs: 6 (run_bots, schedule_bots, match_all, verify_links, test_email,
+  seed_demo_internships).
+  Retired: 1 (scholars4dev scraper, replaced by FreshersNow).
+
+
+A7. DATABASE TABLES
+-------------------
+  Opportunity (title, type, description, application_link UNIQUE, deadline, source, status)
+  StudentProfile (identity, skills, resume file+text+keywords, phone/links, saved answers,
+                  Auto Apply and Require confirmation switches)
+  Notification (student, opportunity; UNIQUE pair)
+  BotRun (scraper telemetry), EmailSettings (SMTP singleton)
+  InternshipApplication (UNIQUE student+internship; status, match score, resume snapshot,
+                  answers, generated answers, confirmation message, submission snapshot, attempts)
+  ApplicationField (each detected field: label, type, mapped_to, value, confidence, review flags)
+  ApplicationLog (events, no values) and ApplicationScreenshot.
+Application status flow: draft -> preparing(Running) -> needs_review / ready -> submitted;
+failed and blocked can be retried; withdrawn can be reopened. Allowed moves are in ONE table
+(TRANSITIONS); any other move returns HTTP 409.
+
+
+A8. TESTING
+-----------
+  206 Python tests (147 backend + 59 bot) and 11 frontend tests. Bot tests run REAL headless
+  Chrome against local HTML mock forms (labels, hidden file input, honeypot field, CAPTCHA page,
+  login page). No test needs a live website. ESLint clean.
+
+
+#####################################################################################
+# PART B - POORA EXPLANATION (HINGLISH)
+#####################################################################################
+
+B1. EK MINUTE KA PITCH
+----------------------
+ScholarSync ek system hai jo student ke liye internships aur scholarships dhoondta hai, jo student
+ke liye suitable hain unka alert deta hai, aur phir apply karne me madad karta hai.
+
+  1. RPA robots roz websites par jaake listings collect karte hain.
+  2. Django backend data ko clean karta hai, duplicates hatata hai aur database me store karta hai.
+  3. Student resume upload karta hai; system resume se skills aur contact details nikalta hai.
+  4. Listings student se match hoti hain; web app me alert aata hai aur email bhi jaati hai.
+  5. Internship ke liye student "Apply with ScholarSync" dabata hai: Chrome khulta hai, form
+     profile/resume se bhar deta hai, resume upload karta hai, validate karta hai, aur submit karta
+     hai - student ki approval ke baad (ya agar student "Require confirmation" OFF kar de to
+     automatically). Har cheez ka log aur screenshot save hota hai.
+
+Teen parts: RPA layer (Robot Framework + Selenium + Python), backend (Django + DRF),
+frontend (React + Vite + Tailwind).
+
+
+B2. PROBLEM STATEMENT
+---------------------
+  - Opportunities bahut saari websites par bikhri hui hain; roz sab check karna time-waste hai.
+  - Zyadatar listings student ke kaam ki nahi hoti.
+  - Deadlines miss ho jaati hain kyunki koi time par batata nahi.
+  - Apply karne me har form me wahi details dobara type karni padti hain, wahi resume dobara upload.
+  - Manual typing me galtiyan hoti hain aur koi record nahi hota ki kya bheja gaya.
+ScholarSync discovery, matching, alert aur apply ka repetitive kaam automate karta hai, aur zaroori
+cheezon me student ka control rakhta hai.
+
+
+B3. ARCHITECTURE (3 TIERS)
+--------------------------
+   Websites --> [RPA bots] --HTTP--> [Django REST backend + SQLite] <--HTTP--> [React SPA]
+  RPA layer  : real browser chalata hai; database ko directly kabhi touch nahi karta.
+  Backend    : sabse important - saare rules (validation, status, permissions, alerts) yahin hain.
+  Frontend   : sirf screens; /api/* se baat karta hai.
+Bots database me directly kyu nahi likhte? Taaki saare rules ek hi jagah rahein. Bot badal bhi do
+to business logic nahi tootega.
+
+
+B4. FRAMEWORKS KYU USE KIYE
+---------------------------
+  Python            : backend, bots, parsing, tests - sab ek hi language me.
+  Django            : ORM, migrations, login/session, admin, management commands.
+  Django REST Framework : JSON API banane ke liye.
+  SQLite            : development ke liye simple DB (ORM ki wajah se baad me PostgreSQL pe ja sakte hain).
+  React + Vite      : fast single-page app; Vite dev server /api ko Django par proxy karta hai.
+  Tailwind CSS      : utility classes se styling.
+  Robot Framework   : keyword-driven RPA framework - bot scripts padhne me easy.
+  SeleniumLibrary   : Robot ke andar Chrome chalane ke keywords (Open Browser, Click Element...).
+  Selenium          : asli browser automation engine; Selenium Manager chromedriver khud download karta hai.
+  RequestsLibrary   : bina browser ke HTTP calls (FreshersNow scraper aur ingest API calls).
+  pypdf, python-docx: PDF/DOCX resume se text aur links nikalne ke liye.
+  ctypes (Win32)    : Windows File Explorer ko control karne ke liye (koi extra GUI library nahi).
+  Task Scheduler    : scrapers ko roz auto-run karne ke liye.
+  Vitest / unittest + headless Chrome : testing.
+
+
+B5. HAR WORKFLOW DETAIL ME
+==========================
+
+--- WORKFLOW 1: LISTINGS COLLECT KARNA (SCRAPERS) ---
+Trigger: `manage.py run_bots`, Admin ka "Bot Runs" tab, ya daily scheduled task.
+  run_bots: pehle check karta hai API chal rahi hai ya nahi (nahi chal rahi to runserver start karta
+  hai), phir har source ka robot suite chalata hai, phir housekeeping.robot, aur end me server band
+  karta hai (sirf jo usne start kiya ho).
+  Har scraper suite:
+    1. Create Api Session  2. Chrome me page kholo  3. Listing selector dikhne ka 30 second wait.
+       Agar selector nahi dikha (block / login wall / layout change) to suite kuch POST nahi karta.
+    4. Cards ko site_parsers.py ke Python keyword ko do -> title, link, company, stipend nikalta hai.
+    5. Post Ingest Batch -> POST /api/ingest/.
+Parsing Python me kyu? Selectors baar-baar badalte hain; ek file me rakhne se fix ek jagah hota hai
+aur unit-test bhi ho sakta hai.
+
+--- WORKFLOW 2: INGEST, CLEANING, DEDUPLICATION ---
+  clean_record(): spaces theek karta hai, link me https:// lagata hai, deadline 8 formats me parse
+  karta hai, type ko Internship/Scholarship me map karta hai, bina title/link wale record reject karta hai.
+  application_link UNIQUE hai - get_or_create se duplicate nahi banta.
+  BotRun me found/saved/duplicates/errors/status save hota hai.
+  Naye opportunity ko har active student se match karke notification + email banta hai.
+  Empty batch 400 error deta hai - taaki kharab selector se "fake success" na bane.
+  Indeed: link me session token aata hai, isliye sirf "jk" job-key rakhte hain (warna har run me
+  wahi job naya lagta). LinkedIn: card ka text login wall ki wajah se nahi dikhta, par URL slug me
+  title+company hota hai, wahi nikalte hain.
+
+--- WORKFLOW 3: MATCHING AUR ALERTS ---
+Do alag cheezein hain (viva me confuse mat karna):
+  (a) ALERT MATCHING - matches(): student ka preferred type match ho AUR student ka koi ek keyword
+      listing ke title/description me (substring) mile.
+  (b) MATCH SCORE - score_internship(): listing me jo technical skills hain unko resume skills se
+      compare karta hai. Skill student ke paas hai = 1; sirf resume text me mention hai = 0.5 (weak);
+      nahi hai = 0 (missing). Score = 100 x points / required skills. Listing me skills na ho to
+      keyword overlap se 40 + 15 per hit (max 95).
+  Resume dobara run karne par: sirf NAYE matches ka alert + email; jo alert read ho chuka wo read hi
+  rahega; jo ab match nahi karte ya expire ho gaye unke alerts delete. Ye kaam background thread me
+  hota hai kyunki request ke andar sainkdon emails bhejne me minutes lagte the.
+
+--- WORKFLOW 4: RESUME WORKFLOW (VIVA ME SABSE ZYADA POOCHA JAYEGA) ---
+4a. Manual upload
+    Profile page -> POST /api/profile/resume/.
+    validate_file (sirf .pdf/.docx, max 5 MB) -> extract_text (pypdf / python-docx) -> preprocess_text
+    -> extract_resume_keywords (sections: Summary/Skills/Projects/Experience/Education; technical aur
+    soft skills curated lists se) -> extract_contact_details (email, phone, GitHub, LinkedIn - PDF ke
+    hyperlinks se bhi, naam, city, degree, university, graduation year) -> apply_contact_details
+    (sirf KHALI fields bharta hai; student ne jo type kiya hai usse overwrite nahi karta).
+    Phir matching background me.
+
+4b. Resume ko folder se RPA bot se fetch karna ("Fetch latest resume from folder")
+    Step-by-step:
+    1. Student button dabata hai -> React POST /api/profile/resume/run-bot/ call karta hai.
+    2. Django view resume_fetch_bot_view:
+         - folders nikalta hai (primary + extra, default Desktop),
+         - heuristic se best resume chunta hai (naam me "resume"/"cv" pehle, phir non-certificate,
+           certificate/marksheet sabse last, har tier me newest pehle),
+         - agar wahi file wahi modified time ke saath pehle hi fetch ho chuki hai to "already up to
+           date" bolta hai aur browser nahi kholta,
+         - lock leta hai (ek time par ek hi resume bot, kyunki wo real desktop chalata hai),
+         - rpa_bots/resume_sources.json likhta hai = {folders, session_key, csrf_token}. Bot caller
+           ki hi SESSION use karke login hota hai - koi password store nahi hota.
+         - chalata hai: python -m robot --outputdir rpa_bots rpa_bots/resume_from_explorer.robot
+           (180 second timeout).
+    3. resume_from_explorer.robot:
+         Suite Setup: JSON padhta hai; session key ya CSRF token khali ho to "missing authentication
+                      tokens" error ke saath fail.
+         Find Latest Resume In Folders : backend wala hi heuristic.
+         Open File Explorer            : asli explorer.exe window folder par kholta hai.
+         Grab File Path In Explorer    : Win32 se Explorer chalata hai - Ctrl+L (address bar),
+                      folder path paste + Enter, file ka naam type karke select (type-ahead),
+                      Ctrl+Shift+C (copy as path), clipboard padhta hai. Safety net: koi UI step fail
+                      ho to pehle se pata path hi return hota hai, upload phir bhi chalta hai.
+         Close File Explorer           : window ko WM_CLOSE bhejta hai.
+         Upload Resume Via Profile     : Chrome kholta hai, sessionid + csrftoken cookies inject karta
+                      hai (isse browser pehle se logged-in hota hai), /profile par jaata hai, file input
+                      par "Choose File" (Selenium seedha file set karta hai, OS dialog nahi), "Upload
+                      Resume" button dabata hai, aur "uploaded and processed" text ka 90 second wait.
+    4. React ka normal upload (4a) chalta hai - isliye parsing/auto-fill/matching same hi hota hai.
+    5. Django robot ka exit code dekhta hai. Agar robot error ke saath nikla PAR resume_processed_at
+       badal chuka hai to upload ho chuka hai - success maanta hai. (Ye ek asli bug tha: server emails
+       bhej raha tha aur robot 30 second me timeout ho jaata tha, isliye error dikhta tha aur refresh
+       karne par chala jaata tha.)
+    File Explorer se hi kyu? Taaki desktop RPA (native application ki UI automation) dikhe, sirf
+    website nahi. Seedha Python se file read karna zyada simple aur fast hota - faculty poochhe to
+    ye honestly bol dena (Part C dekho).
+
+--- WORKFLOW 5: HOUSEKEEPING ---
+  housekeeping.robot Process library se match_all aur verify_links chalata hai.
+  verify_links: har active link par GET; 404/410/unreachable = dead -> opportunity expired.
+  403 ko alive maante hain kyunki wo aksar bot-blocking hoti hai, job gayab nahi.
+
+--- WORKFLOW 6: SCHEDULING ---
+  manage.py schedule_bots --daily 09:30 Windows Scheduled Task "ScholarSync Bots" banata hai jo
+  run_bots.bat chalata hai (sirf jab user logged-in ho, kyunki Chrome/Explorer ko real desktop chahiye).
+
+--- WORKFLOW 7: APPLY WITH SCHOLARSYNC (REVIEW-FIRST, KISI BHI WEBSITE KE LIYE) ---
+  1. Internships page: backend score ke saath relevant internships.
+  2. "Apply with ScholarSync" -> POST /api/applications/ (get-or-create; student+internship UNIQUE hai,
+     to dobara click karne par wahi application milti hai = duplicate protection).
+  3. Workspace: resume (badal sakte ho), matched/missing skills, candidate data (phone masked),
+     student ke apne likhe additional answers.
+  4. "Start Browser Automation" -> status Running -> backend alag runner process launch karta hai.
+  5. Runner: page kholo -> CAPTCHA/login check -> sahi page hai ya nahi verify -> form detect -> fields
+     map -> safe fields fill -> resume upload -> backend ko report.
+  6. Jo field safely answer nahi ho sakta wo "Needs Review". Student jawab deta hai; wo open browser me type hota hai.
+  7. Submit ke liye: status Ready + explicit approval (approved:true) + browser abhi open ho. Tabhi backend
+     "submit" command queue karta hai.
+
+--- WORKFLOW 8: ONE-CLICK "APPLY AUTOMATICALLY" ---
+  Sirf SUPPORTED_APPLICATION_SITES ke URLs ke liye (public forms; login/registration/OTP/CAPTCHA nahi).
+  Abhi 4 pages: acme, northwind, globex, securecorp (securecorp me CAPTCHA hai - BLOCKED dikhane ke liye).
+  1. POST /api/applications/start/ {internship_ids: [max 3]} - har ek check: supported site? pehle se
+     submitted? chal rahi hai? Auto Apply switch ON hai?
+  2. Applications QUEUE me jaati hain aur ek ke baad ek chalti hain.
+  3. Backend profile+resume ke facts se answers banata hai (answers.py) aur store karta hai.
+  4. Runner Chrome kholta hai. Screenshots: before_form -> form_filled -> submission_result (ya error).
+  5. Field mapping: har field ke signals - type, label, aria-label, name, id, placeholder, nearby text -
+     har ka weight; sabse zyada weight wala jeetta hai; conflict ho to confidence kam. Confidence >= 0.75
+     aur profile me value ho tabhi auto-fill. Consent, sensitive aur consequential answers kabhi guess nahi.
+  6. Validation: required fields me asli page me value hai? email/phone format, resume attached, selects.
+     Kuch galat ho to NEEDS_REVIEW aur submit nahi.
+  7. "Require confirmation" ON: Ready status, student Submit dabata hai. OFF: backend khud submit command bhejta hai.
+  8. Submit: ek submit button dhoondta hai, click, 12 second tak confirmation text ("Thank you",
+     "application received") ya server error text dekhta hai. Confirmation, submit hui values ka snapshot,
+     screenshots, aur value-free activity log store hota hai.
+  9. CAPTCHA/login mila -> BLOCKED, run ruk jaata hai, kabhi bypass nahi.
+  Runner <-> backend: runner ko environment se random token milta hai (DB me sirf SHA-256 hash), wo har ~2 sec
+  me command poll karta hai (yahi heartbeat hai) aur progress report karta hai. Ye endpoints sirf loopback +
+  valid token par chalte hain.
+
+--- WORKFLOW 9: ADMIN PANEL ---
+  Sirf staff. Overview (counts, source wise opportunities, recent bot runs), Bot Runs, Applications (status/
+  source counts, failures, anonymised log), Opportunities, Users, Notifications, Settings (SMTP + test email).
+  Application views me naam/email/phone/field values nahi dikhte - sirf status, errors aur events.
+
+--- WORKFLOW 10: AUTHENTICATION AUR SECURITY ---
+  Django session cookie + CSRF token. Password Django hash (PBKDF2) karta hai. Har student endpoint
+  request.user.profile se filter hota hai - doosre ki id par 404. Resume "change" sirf user ke apne folders
+  ki files accept karta hai.
+
+
+B6. HAR ROBOT FILE KA KAAM
+==========================
+  internshala_internships.robot   Internshala ke job cards, 2 pages, ingest.
+  indeed_internships.robot        Indeed India "internship" search, 2 pages; listings na dikhe to kuch post nahi.
+  linkedin_internships.robot      LinkedIn public jobs; aksar login wall -> empty batch; URL-slug fallback.
+  hellointern_internships.robot   HelloIntern ke internship links.
+  naukri_internships.robot        Naukri; anti-bot page aaye to kuch post nahi.
+  freshersnow_scholarships.robot  Bina browser, sirf HTTP (RequestsLibrary); ~88 scholarship links parse.
+  housekeeping.robot              match_all + verify_links chalata hai (Process library).
+  resume_from_explorer.robot      Resume bot: Explorer se file path grab + Profile page par upload.
+  auto_apply.robot                Naya: application bot ke Robot keywords (Open Application Page, Detect
+                                  Application Form, Fill Student Information, Upload Resume, Fill Application
+                                  Questions, Validate Form, Capture Screenshot, Submit Application ...).
+  auto_apply_bot.robot            Purana demo: SPA ke mock forms fixed values se bharta hai.
+  common.resource                 Shared keywords (Create Api Session, Post Ingest Batch).
+  site_parsers.py                 Har source ke liye card parsing.
+  windows_explorer.py             Win32/ctypes se Explorer control.
+  application/ package            Application bot ka poora code.
+
+AUTOMATIONS KI GINTI
+  Robot suites (active): 10 = 6 scrapers + housekeeping + resume bot + auto_apply.robot + purana demo.
+  Python application runner: 1. Command-line jobs: 6. Retired: 1 (scholars4dev).
+
+
+B7. TESTING
+-----------
+  206 Python tests + 11 frontend tests. Bot tests asli headless Chrome se local mock HTML forms par chalte
+  hain (labels, hidden file input, honeypot, CAPTCHA page, login page). Koi test live website par depend nahi karta.
+
+
+#####################################################################################
+# PART C - RUTHLESS VIVA QUESTIONS (WITH ANSWERS)
+#####################################################################################
+Format: Q = question, A = answer (English), H = Hinglish one-liner you can say aloud.
+
+-------------------------------------------------------------------------------------
+C1. CONCEPT / WHY-QUESTIONS
+-------------------------------------------------------------------------------------
+Q1. What exactly is RPA here? Isn't this just web scraping with extra steps?
+A. RPA means software that performs the clicks, typing and navigation a human would. Scraping is one use.
+   Here RPA does three different jobs: (1) collecting data, (2) controlling a native Windows application
+   (File Explorer) to fetch the resume, (3) operating web forms to apply. The third and second are not
+   scraping at all - they are task automation across a UI.
+H. RPA matlab wo software jo insaan jaisa click/type karta hai. Hamare project me scraping, desktop app
+   (Explorer) control aur form-filling - teen alag kaam hain.
+
+Q2. Why Robot Framework AND Python Selenium? Pick one.
+A. Robot Framework gives readable keyword scripts and built-in reporting for short linear tasks (scrapers,
+   housekeeping, resume bot). The application bot needs a long-lived loop (stay open for review, wait for a
+   submit command, poll a backend) and complex logic (field classification), which is awkward in Robot but
+   natural in Python. To avoid duplicating logic there is ONE bot class; auto_apply.robot and the Python
+   runner are two entry points over it (robot_library.py exposes keywords). So it is not two implementations.
+H. Chhote linear kaam Robot me readable hote hain; lamba loop aur complex logic Python me. Bot ek hi hai,
+   entry points do.
+
+Q3. Why not use official APIs of Internshala/LinkedIn/Indeed instead of scraping?
+A. They do not offer public APIs for listing search to students/small projects (LinkedIn and Indeed restrict
+   or close them; others have none). So browser automation of public pages is the only option. I accept the
+   risks listed in Q4.
+H. Public API available hi nahi hai, isliye public pages par automation.
+
+Q4. Is scraping legal? What about robots.txt and Terms of Service?
+A. I scrape only public listing pages, at low volume (2 pages per source per day), without logging in and without
+   bypassing any protection. LinkedIn and Indeed terms restrict automated access; that is a real risk. My
+   mitigation: no login, tiny volume, graceful stop when blocked (empty batch, never retry aggressively), and the
+   data is only links + basic text pointing back to the original site. For production I would use licensed APIs or
+   partner feeds, and honour robots.txt. I have not built a robots.txt checker - that is a gap.
+H. Sirf public pages, kam volume, login nahi, block hone par ruk jaate hain. Production me licensed API
+   use karunga. robots.txt checker abhi nahi bana - ye gap hai.
+
+Q5. What happens when a website changes its HTML tomorrow?
+A. The listing selector times out after 30 seconds; the suite logs it and posts nothing; the Admin Bot Runs
+   shows no new records. Because selectors live in site_parsers.py / the suite variables, the fix is one small
+   edit. An EMPTY batch is rejected by the API so a broken scraper can never report false success.
+H. Selector fail hoga, kuch post nahi hoga, admin me dikhega; fix ek jagah hai.
+
+-------------------------------------------------------------------------------------
+C2. RESUME QUESTIONS
+-------------------------------------------------------------------------------------
+Q6. Walk me through, step by step, how the resume is fetched. Do not skip anything.
+A. See Part A, Workflow 4b (button -> API -> heuristic pick + up-to-date check + lock -> resume_sources.json ->
+   robot -> Explorer via Win32 -> Chrome with injected session cookies -> Choose File -> upload endpoint ->
+   parse + auto-fill + background matching -> exit-code reconciliation).
+H. Part B ke 4b ke steps order me bolo.
+
+Q7. Why automate File Explorer at all? A one-line Python open() would do.
+A. True - direct file reading is simpler, faster and more reliable. I used Explorer automation deliberately to
+   demonstrate desktop (non-browser) RPA with Win32 and ctypes. The cost: it is Windows-only, needs an
+   interactive desktop, and is fragile (focus, timing). The system also supports manual upload, and the backend
+   has the same picking logic, so a headless direct-read mode is a small change. If I were building for
+   production I would use the direct read.
+   Follow-up you WILL get: "Does the Explorer step actually change the result?" Honest answer: the file is chosen
+   by code before Explorer opens; the Explorer step re-derives the path through the real UI (type-ahead + Copy as
+   path) and, if any UI step fails, the function falls back to the already-known path - so the upload still works.
+   Its value is demonstrating native-app RPA, not a different outcome. Say that plainly.
+H. Haan, direct read behtar hai. Explorer isliye kiya ki desktop RPA dikha sakein. Production me direct read.
+
+Q8. You write the session key and CSRF token into resume_sources.json in plain text. Security?
+A. That is a weakness I know. The file lives in the project folder on the user's own machine, contains the caller's
+   session (valid up to Django's default 2 weeks), and is overwritten per run. Improvements: delete the file right
+   after the run, pass the values through environment variables instead of a file (the application runner already
+   does this with a hashed one-time token), or use a short-lived bot token for the resume bot too. I did not
+   implement the deletion yet.
+H. Ye kamzori hai. Fix: run ke baad file delete karna ya env variable/short-lived token. Abhi implement nahi kiya.
+
+Q9. How do you know the resume parser is correct? What about scanned PDFs, two-column layouts, other languages?
+A. It is heuristic, not ML. Scanned (image) PDFs contain no text, so pypdf returns nothing and the upload is
+   rejected with "could not extract any text" (no OCR). Two-column layouts can scramble reading order; my contact
+   extraction depends on a header line, so unusual layouts may miss fields - then the fields stay blank and the
+   student fills them (it never writes a wrong value silently over typed data). I tested on my own resume and on
+   synthetic ones; I did not measure accuracy on a large sample. Hindi/other-language resumes are not supported.
+H. Scanned PDF me text hi nahi hota - OCR nahi hai. Heuristic hai, galat ho to field blank rehta hai.
+   Accuracy ka bada sample test nahi kiya.
+
+Q10. Your resume parser put "CGPA" text into an auto-generated answer once. Explain.
+A. True, and I fixed it. "Profile Summary" and "Academic Details" were not recognised as section headers, so the
+   text before the first known header (grades) was treated as the summary. I added those header patterns and a
+   guard that discards summary text containing grades/contact markers, with tests. Already-saved applications keep
+   the old text because it was stored at that time.
+H. Haan, bug tha, header patterns add karke fix kiya + tests.
+
+-------------------------------------------------------------------------------------
+C3. MATCHING QUESTIONS (EXPECT HEAT HERE)
+-------------------------------------------------------------------------------------
+Q11. Your alert matching is a substring check with a threshold of ONE keyword. Isn't that terrible?
+A. Yes - it is the weakest part of the system and I should say so first. matches() tests `keyword in text`
+   (substring) with MATCH_MIN_KEYWORDS = 1. A short keyword like "c" appears inside almost every English text, so a
+   student with "c" in their skills matches nearly everything (on my own data 297 of 468 active opportunities
+   matched). The internship MATCH SCORE is better (word boundaries, coverage of listed skills), but alerts still
+   use the loose rule. Fixes: word-boundary matching, ignore 1-2 character keywords, require 2+ hits or a score
+   threshold, weight skills over generic words, and reuse score_internship for alerts. I have not made this change
+   yet.
+H. Alert matching kamzor hai (substring + 1 keyword). "c" jaise keyword se sab match ho jaata hai. Fix:
+   word boundary, min 2 hits, score threshold. Abhi implement nahi.
+
+Q12. How do you measure matching accuracy? Precision? Recall?
+A. I have not measured it. To do it properly: hand-label ~100 (student, listing) pairs as relevant/irrelevant,
+   compute precision/recall/F1 for the current rule and for the improved rule, and compare. I can describe this
+   method; I do not have the numbers.
+H. Measure nahi kiya. Method: 100 pairs label karo, precision/recall nikalo.
+
+Q13. Where is the AI/ML? This looks like regex and if-statements.
+A. It is rule-based on purpose: deterministic, explainable (matched/missing skills are shown), testable and unable to
+   hallucinate. The application answers are templated from facts, not generated by an LLM, precisely so nothing is
+   invented. ML/embeddings (semantic similarity between resume and listing) would improve recall for synonyms
+   (e.g. "ReactJS" vs "React.js") but add cost, opacity and a measurement burden. I would add it as an optional
+   ranking layer after fixing the base rule.
+H. Rule-based jaan-boojhkar - explainable aur hallucination nahi. ML semantic matching future scope.
+
+-------------------------------------------------------------------------------------
+C4. APPLICATION AUTOMATION QUESTIONS
+-------------------------------------------------------------------------------------
+Q14. Is the "auto apply" real or a staged demo? The sites are your own pages.
+A. The AUTOMATION is real: real Chrome, real DOM inspection, real typing, real file upload, a real HTTP multipart POST
+   to a server that validates it, and a real confirmation page that the bot has to find. The TARGETS are demo pages I
+   serve, because auto-submitting to real companies as a test would send real data to real employers and would be
+   unethical. I also checked an external practice form (DemoQA) and rejected it (not an internship form, a required
+   gender field, reCAPTCHA frame). No real third-party site is enabled for one-click. If asked to prove it on an
+   external site: the architecture accepts a new site with a config entry, but I have not verified one.
+H. Automation asli hai, targets demo pages hain (real company ko test data nahi bhejna). Real site abhi enable nahi.
+
+Q15. What stops it from submitting garbage or lying on a form?
+A. (1) Fields are auto-filled only at confidence >= 0.75 and only from profile data. (2) Consent boxes, sensitive and
+   consequential questions are never guessed. (3) validate_form checks every required field in the LIVE page, email/phone
+   format and resume attachment before submit; submit() re-runs it and refuses an incomplete form. (4) Optional fields
+   it cannot answer are left blank; required ones go to NEEDS_REVIEW. (5) With "Require confirmation" ON the student must
+   approve. Honest caveat: the generated answers (why interested / why hire / about yourself) are template sentences built
+   from facts, e.g. "I am interested because it lets me apply my skills in X" - the motivation wording is not written by
+   the student. That is why they are stored, shown on the application page, and reviewable before submit.
+H. Confidence >= 0.75, consent/sensitive kabhi guess nahi, submit se pehle live-page validation, aur confirmation ON.
+   Generated answers templated hain - isliye dikhaye aur store kiye jaate hain.
+
+Q16. What if the student closes Chrome in the middle?
+A. The runner checks the browser every poll. It reports "The browser window was closed" and the application becomes
+   FAILED with a Retry option. If the whole runner dies, the backend marks a Running application as FAILED after 120 s
+   without a heartbeat (reconcile_stale).
+H. Heartbeat band hone par 120 sec baad FAILED, Retry available.
+
+Q17. Can the same form be submitted twice? Prove no.
+A. Two different guarantees: (1) database - one application per student+internship (UNIQUE), and a SUBMITTED application
+   is refused by auto_apply ("Already Applied"). (2) the website itself - this is weaker. If the click happened but the
+   confirmation text was not detected, the status stays Ready with "submit_unconfirmed"; the UI then disables the Submit
+   button, but the backend submit() does not check submit_requested_at, so a direct API call could press submit again.
+   Fix: reject submit when submit_requested_at is set unless the student explicitly retries. I have not done it yet.
+H. DB level pe duplicate nahi banta; par unconfirmed submit ke baad API se dobara submit possible hai - fix pending.
+
+Q18. What if the form has two steps, iframes, shadow DOM, or a drag-and-drop uploader?
+A. Not supported. The detector reads one page's DOM (not inside iframes/shadow roots). A multi-step form would show only the
+   first step; the bot would fill it, find no clear single submit button (or a "Next"), and either stop with a failure
+   ("could not tell which button submits") or never reach a confirmation. It fails safe, it does not guess.
+H. Multi-step/iframe supported nahi; bot safe fail karta hai, guess nahi.
+
+Q19. How does the bot know which field is "email" when the label is "Candidate E-mail ID" or in Hindi?
+A. English patterns only. Each field produces weighted signals: input type (0.98), label (0.95), aria-label (0.92), name/id
+   (0.90), placeholder (0.80), short text before the field (0.80), long nearby text (0.60). The best signal decides, agreeing
+   signals add 0.03 each, a strongly conflicting signal subtracts 0.25. "Candidate E-mail ID" matches the email rule. Hindi labels
+   would not match and the field would be flagged for review (if required) or left blank (optional).
+H. Weighted signals - type, label, aria, name/id, placeholder. Hindi labels support nahi - review me chala jaayega.
+
+Q20. How do you handle React/Angular forms that ignore send_keys?
+A. After send_keys the bot reads the value back; if it differs it sets the value with the native property setter and dispatches
+   input/change events, which controlled inputs listen to. Selects use Selenium's Select, radios/checkboxes are clicked via JS.
+H. Value check karta hai; na bane to native setter + input/change events.
+
+Q21. How is a CAPTCHA detected? What if detection misses?
+A. page_guard looks for reCAPTCHA/hCaptcha/Turnstile iframes, .g-recaptcha/.h-captcha/[data-sitekey] elements, known "verify you
+   are human" texts on short pages, and visible password inputs (login). If detection misses (false negative), the bot proceeds
+   normally; a real CAPTCHA would then typically block the submit and the bot ends FAILED with the site's error - it never tries
+   to solve anything. A false positive makes a working page BLOCKED, which is the safe direction.
+H. Iframe/class/text se detect. Miss ho to submit fail hoga, solve kabhi nahi karta.
+
+Q22. Why a separate long-lived process? Why not run Selenium inside the Django request?
+A. A request cannot keep a browser open for minutes while the student reviews and later approves. The runner stays alive, polls
+   for commands (submit / apply_review / resume / cancel), and reports progress. It authenticates with a one-time token passed
+   through the environment (hash stored), accepted only from loopback. Polling every ~2 s instead of WebSockets because the
+   project has no channel layer and the traffic is tiny.
+H. Request browser ko open nahi rakh sakti; isliye alag process + command polling.
+
+-------------------------------------------------------------------------------------
+C5. BACKEND / DATABASE / ARCHITECTURE
+-------------------------------------------------------------------------------------
+Q23. Why SQLite? What breaks at 1000 users?
+A. Development convenience. SQLite serialises writes; the background matching thread and web requests can contend ("database is
+   locked" under load). At scale: PostgreSQL, a production server, a task queue (Celery/RQ) instead of in-process threads and a
+   process launcher, object storage for resumes/screenshots, and headless Linux workers for the bots. The Windows desktop bots
+   (Explorer, Task Scheduler) do not scale to many users - one machine, one interactive session.
+H. SQLite dev ke liye. Scale pe PostgreSQL + Celery + headless workers.
+
+Q24. The matching/email work runs in a plain Python thread. What if the server restarts mid-way?
+A. The thread is lost and the alerts for that run are incomplete. The operation is idempotent (get_or_create on the unique
+   student+opportunity pair), so re-running the resume or `manage.py match_all` completes it. A real fix is a persistent task
+   queue with retries.
+H. Thread kho jaata hai, par operation idempotent hai - dobara run karo to complete.
+
+Q25. Explain the status state machine and why it exists.
+A. Every application has one status; allowed moves are in one table (TRANSITIONS), e.g. preparing -> needs_review/ready/failed/
+   blocked/withdrawn; ready -> submitted; submitted is final. Any other move raises HTTP 409. It prevents impossible states
+   (e.g. a draft being "submitted") and is covered by tests.
+H. Ek table me allowed moves; baaki 409. Impossible states nahi bante.
+
+Q26. How do you prevent one student from reading another's application or resume?
+A. Every view filters by the logged-in student's profile (get_object_or_404 with student=profile), so other ids return 404; the resume
+   file endpoint and screenshots follow the same rule; tests check this. Admin views are anonymised. Bot endpoints need the token.
+H. Har query profile se filter hoti hai; doosre ki id par 404; tests hain.
+
+Q27. The bot endpoints are CSRF-exempt and use AllowAny. Isn't that dangerous?
+A. They are exempt because the caller is a program without a browser session. Protection is instead: a random token (hash
+   compared with hmac.compare_digest), loopback-only source address, and the token is never returned by any API. A malicious local
+   process could read the runner's environment, so the model assumes the local machine is trusted. If the API were exposed to a network
+   I would bind it differently and use mTLS/signed requests.
+H. Token + loopback-only; machine trusted maan ke chalte hain.
+
+Q28. Why is the SMTP password stored in plain text in the database?
+A. It is a local development tool; I documented it as a risk. Production fix: read it from environment/secret manager or encrypt
+   the field. Also note the Admin Overview shows hundreds of "emails not sent" - email delivery failures exist and are visible, but
+   I have not built retry/backoff.
+H. Plain text hai - production me env/secret manager. Email retry nahi hai.
+
+Q29. Deduplication relies on the application link. Same job, different URL?
+A. Then it is stored twice. I normalise where I know the pattern (Indeed job key); other sources may add tracking parameters.
+   Improvement: canonicalise URLs (strip utm/tracking params) and add a fuzzy key on (normalised title, company).
+H. Alag URL = duplicate. Fix: URL canonicalise + title+company key.
+
+Q30. How does React talk to Django and how is auth kept?
+A. Vite dev server proxies /api to Django, so the browser sees one origin; Django sets sessionid and csrftoken cookies; the SPA
+   calls /api/csrf/ at start and sends X-CSRFToken on writes; all calls use credentials: include.
+H. Proxy ek origin banata hai; cookies + CSRF header.
+
+-------------------------------------------------------------------------------------
+C6. TESTING / QUALITY
+-------------------------------------------------------------------------------------
+Q31. Your tests use your own mock pages. How do you know it works on the real web?
+A. Honestly, I do not for one-click on real sites - none is enabled. Scrapers were run against the real sites and their results are
+   in the Admin Bot Runs (e.g. Internshala, Indeed, LinkedIn, FreshersNow records exist), but scrapers are inherently fragile and have
+   no automated live test (a live test would be flaky and could get blocked). Mock-page tests verify logic deterministically.
+H. Real web pe one-click verified nahi; scrapers real sites pe chale hain par automated live test nahi.
+
+Q32. What is the test coverage percentage?
+A. I have not measured line coverage. I can state counts (206 Python + 11 frontend) and the areas covered; adding coverage.py would
+   be the next step.
+H. Coverage % measure nahi kiya; counts bata sakta hoon.
+
+Q33. Show me a bug you found and fixed.
+A. (1) Fetch bot always failed because the backend never wrote the CSRF token the robot required. (2) Resume upload took minutes because
+   hundreds of emails were sent inside the request; the robot timed out and showed an error even though the upload succeeded - fixed
+   with background matching + exit-code reconciliation + longer robot wait. (3) Corrupt PDFs crashed answer generation - now caught.
+   (4) Section headers not recognised, polluting answers. Each has a test.
+H. CSRF token missing, email se timeout, corrupt PDF crash, header bug - sab fix + test.
+
+-------------------------------------------------------------------------------------
+C7. ETHICS / PRIVACY / MISUSE
+-------------------------------------------------------------------------------------
+Q34. Could someone misuse this to spam applications?
+A. Limits: allow-list of supported sites, max 3 per click processed sequentially, duplicate protection, CAPTCHA/login never bypassed,
+   confirmation ON by default, and no real third-party site enabled. A determined user could still add a site to the config - the safeguard
+   there is human judgement and the documented rule "only verified public forms".
+H. Allow-list, max 3, sequential, confirmation default ON.
+
+Q35. What personal data do you store and how is it protected?
+A. Name, email, phone, links, education, resume files (media/), parsed text, saved answers, application logs. Passwords hashed (PBKDF2).
+   Students see only their data; admin application views hide personal data and field values; logs contain events only. Not done: encryption
+   at rest for resumes, retention/deletion policy, consent screen. I would add these for real deployment (and think about GDPR/India DPDP).
+H. Data student-scoped; admin anonymised; encryption at rest/retention policy nahi hai.
+
+Q36. Is generating "Why should we hire you?" automatically honest?
+A. It is composed from the student's real facts and clearly marked as composed; with confirmation ON the student reads it before submit;
+   the student can also write their own saved answers which take priority. I do not claim it is the student's authentic voice; for
+   high-stakes applications they should write their own - which the system supports.
+H. Facts se banta hai, student review karta hai, apna answer priority leta hai.
+
+-------------------------------------------------------------------------------------
+C8. "PROVE YOU UNDERSTAND IT" QUESTIONS
+-------------------------------------------------------------------------------------
+Q37. Explain how a Robot keyword calls Python and returns data.
+A. A .robot file imports a Python file as a library (`Library site_parsers.py`). Every public function becomes a keyword with underscores turned
+   into spaces (parse_indeed_cards -> "Parse Indeed Cards"). Arguments are passed from Robot variables; the return value is captured with
+   `${items}=    Parse Indeed Cards    ${cards}`. Here `${cards}` are Selenium WebElements from Get WebElements.
+H. Python function = Robot keyword; return value ${var}= se milti hai.
+
+Q38. What is the difference between SeleniumLibrary and Selenium?
+A. Selenium is the Python browser-automation API (WebDriver). SeleniumLibrary is a Robot Framework library that wraps it as keywords
+   (Open Browser, Click Element, Wait Until Element Is Visible). The application bot uses Selenium directly because it needs custom
+   JavaScript and control flow.
+H. Selenium = engine; SeleniumLibrary = Robot wrapper.
+
+Q39. Why is Chrome visible and not headless?
+A. So the student can watch and take over - hidden automation would force blind trust. Headless is used only in tests (SCHOLARSYNC_BOT_HEADLESS=1).
+H. Visible taaki student dekh sake; headless sirf tests me.
+
+Q40. Explain the confidence calculation with an example.
+A. Field label "Phone", placeholder "Enter your email": label -> phone (0.95); placeholder -> email (0.80, strong conflicting signal). Top = 0.95; conflict
+   subtracts 0.25 -> 0.70 < 0.75, so it is NOT auto-filled and goes to review. If the placeholder agreed (or was empty) it would be 0.95-0.99 and auto-filled.
+H. Label phone 0.95, placeholder email conflict -0.25 = 0.70 < 0.75 -> review.
+
+Q41. What is your own contribution versus libraries?
+A. Libraries provide Django/DRF/React/Selenium/Robot/pypdf. My work: the data model and state machine, ingest cleaning/dedupe, resume section
+   parser and contact extraction, matching/scoring, the form detector (in-page JS), the field classifier and validation, the runner/command protocol and bot
+   security model, the Win32 Explorer automation, queue and auto-submit logic, admin analytics, tests and documentation.
+H. Libraries tools hain; logic aur design hamara hai.
+
+Q42. Why DRF function-based views and not ViewSets?
+A. Most endpoints are action-style (start, review, submit, cancel) rather than CRUD; function views keep each action explicit and thin. Only the
+   opportunities resource uses a ViewSet/router.
+H. Actions zyada hain, CRUD kam - function views clear hain.
+
+Q43. What is the time complexity of matching?
+A. For one profile it is O(N x K): N active opportunities (about 470) by K keywords (tens) with substring tests - fine now. At large N, move to a
+   search index (PostgreSQL full-text / Elasticsearch) and match on new opportunities incrementally (which new-listing alerts already do).
+H. O(N x K); bade scale par full-text index.
+
+-------------------------------------------------------------------------------------
+C9. CURVEBALL / "NEW POSSIBILITY" QUESTIONS
+-------------------------------------------------------------------------------------
+Q44. "Run it on LinkedIn Easy Apply right now."
+A. No - and by design. LinkedIn requires login and its terms forbid automation; my system refuses login-required flows (BLOCKED) and has no
+   LinkedIn auto-apply adapter. I can show what it does on a LinkedIn URL: it is not in the supported list, so "Apply Automatically" is not
+   offered; the review-first workspace can open the page and, on a login wall, stops.
+H. Nahi, login + ToS - isliye design me hi refuse.
+
+Q45. "Add a new website live, in 5 minutes."
+A. Check the form is public with no CAPTCHA/login; add an entry to SUPPORTED_APPLICATION_SITES (url_pattern + label); optionally a one-line
+   PublicFormBot subclass in adapters.py; refresh. The generic detector handles standard forms; non-standard ones may need a hook override. I
+   would test on a page I own first.
+H. Config entry + optional subclass; pehle apne page par test.
+
+Q46. "What if two students apply to the same company at the same time?"
+A. Different students are independent rows; each has its own queue (advance_queue is per profile). Each launches its own Chrome; the shared Chrome profile
+   directory falls back to a temp profile if locked. The uniqueness constraint is per student+internship, so no conflict. On one machine, many concurrent
+   Chromes would be heavy.
+H. Alag rows, alag queues; ek machine par zyada Chrome heavy.
+
+Q47. "What if the resume is deleted after you picked it?"
+A. start_automation checks the file still exists and returns "Select a resume" if not; the uploader re-validates existence, extension and size
+   (.pdf/.docx, 5 MB) before send_keys and fails with a clear message.
+H. File check hota hai; nahi mili to clear error.
+
+Q48. "What if internet drops mid-run?"
+A. Page-load timeout (45 s) or net::ERR errors are caught and reported as FAILED with a readable reason ("Network error ..."), the browser stays
+   open, Retry is available; scrapers simply post nothing.
+H. Timeout/network error -> FAILED + reason + Retry.
+
+Q49. "Why is 'Require confirmation' off in your account?"
+A. I turned it off deliberately to demonstrate the one-click flow on the demo pages; the default is ON. Even OFF, nothing is submitted unless every
+   required field is complete in the live page.
+H. Demo ke liye OFF kiya; default ON hai.
+
+Q50. "Your admin overview shows hundreds of emails not sent. Why?"
+A. Those are notifications whose email was not delivered (SMTP disabled/misconfigured at times, or sending failed - failures are logged, never fatal).
+   The system records email_sent per notification so the gap is visible; a retry queue is future work.
+H. Delivery fail/SMTP off tha; email_sent flag se dikhta hai; retry future work.
+
+
+#####################################################################################
+# PART D - WHEN A QUESTION COMES THAT YOU DID NOT PREPARE
+#####################################################################################
+
+D1. THE 6-STEP METHOD (use it every time)
+  1. PAUSE and repeat the question in your own words: "So you are asking whether ... ?"  (buys 5 seconds, confirms meaning)
+  2. CLASSIFY it silently: Is it (a) implemented, (b) partly implemented, (c) not implemented, (d) a design/theory question, (e) an ethics question?
+  3. ANSWER FROM FACTS in one sentence: "In my implementation, X ..." or "That is not implemented."
+  4. ADD THE REASON: the design decision or constraint ("because the form must stay open", "because of ToS risk").
+  5. ADD THE LIMITATION honestly, then the FIX: "The weakness is ... ; I would handle it by ...".
+  6. OFFER PROOF: "I can show it in the code/log/test" - then actually point to the file or test name.
+
+D2. READY-MADE SENTENCES
+  - "That is a fair point. It is not implemented; the design for it would be ..."
+  - "I did not measure that, so I will not quote a number. The way I would measure it is ..."
+  - "The honest answer is it depends on X; in my project X is Y, so ..."
+  - "I made that trade-off because ..., and the cost is ..."
+  - "Let me show you where that is handled: file ..., test ..."
+  - Hinglish: "Ye valid point hai. Abhi implement nahi hai; main ise aise karunga ..."
+  - Hinglish: "Iska number maine measure nahi kiya, isliye guess nahi karunga; measure karne ka tareeka ye hai ..."
+
+D3. QUESTION TYPE -> HOW TO HANDLE
+  "Why did you choose X over Y?"  -> state requirement, 2 reasons, 1 downside of X, when Y would win.
+  "What if X fails?"              -> detection (how do we know), containment (what stops), recovery (retry/status/log).
+  "Is it secure?"                 -> list assets (session, token, resume, SMTP), controls (hash, loopback, scoping), then the known gaps (Part E).
+  "Does it scale?"                -> say what is single-machine today, name the 3 bottlenecks (SQLite, in-process threads, desktop bots), name the fix for each.
+  "Is it legal/ethical?"          -> public pages only, low volume, no login, no bypass, student-controlled, demo targets; admit ToS risk.
+  "Show me / run it"              -> use the demo pages; if something breaks, show the log + screenshot + the FAILED status - failure handling IS a feature.
+  "Where is the novelty?"         -> end-to-end pipeline + safety model (approval gate, never-bypass, fact-only answers) + desktop RPA + audit trail, not any single algorithm.
+  A question outside your knowledge (theory) -> "I know the basic idea ... but I haven't implemented it; would you like me to explain how it would fit here?"
+
+D4. IF THE DEMO FAILS IN FRONT OF THE FACULTY
+  1. Stay calm: "This is exactly the failure path - let me show how it is handled."
+  2. Open Applications history: the status (Failed/Blocked), the reason text, the activity log, the error screenshot.
+  3. Click Retry (or Resume Application). If the server is down: run start.bat, then show the already-saved submitted applications and their
+     screenshots (before_form, form_filled, submission_result) as evidence of earlier real runs.
+  4. Have backup: the PDF/Word documentation with screenshots.
+
+D5. IF THEY SAY "YOUR ANSWER IS WRONG"
+  Do not argue. "Let me re-check my reasoning" -> restate your logic once. If they are right: "You are right - that is a flaw in my approach; the correction
+  is ...". Accepting a correct criticism with a fix scores higher than defending a wrong claim.
+
+
+#####################################################################################
+# PART E - WEAK POINTS TO ADMIT YOURSELF (BEFORE THE FACULTY FINDS THEM)
+#####################################################################################
+  1. Alert matching = substring + 1 keyword -> noisy ("c" matches almost everything). Fix: word boundaries, ignore 1-2 char keywords, min 2 hits,
+     reuse score_internship, threshold.
+  2. No accuracy metrics (precision/recall) for matching or the resume parser.
+  3. resume_sources.json holds the session key + CSRF token in plain text on disk. Fix: delete after run / environment variable / short-lived token.
+  4. Backend submit() does not block a second submit after an unconfirmed submit (UI does). Fix: reject when submit_requested_at is set.
+  5. SMTP password plain text in DB; no email retry/backoff (Admin shows many "emails not sent").
+  6. Background matching uses an in-process thread (lost on restart). Fix: task queue.
+  7. SQLite + runserver = development setup.
+  8. One-click enabled ONLY for demo pages (no verified real public site). Internshala/Naukri adapters unverified on live sites.
+  9. Windows-only parts: File Explorer bot, Task Scheduler, hard-coded venv\Scripts paths in run_bots/admin.
+ 10. English-only form understanding; no iframes/shadow DOM/multi-step forms; no OCR for scanned resumes.
+ 11. No line-coverage figure; no live-site automated tests (by choice - flaky/blocking).
+ 12. Scraper legal/ToS risk; no robots.txt checker.
+ 13. Generated answers are templated motivation text, not the student's own words (mitigated by review + storage).
+ 14. Duplicate detection uses link only (no canonical URL / fuzzy company+title).
+ 15. Personal data not encrypted at rest; no retention/deletion policy.
+
+
+#####################################################################################
+# PART F - CHEAT SHEET
+#####################################################################################
+NUMBERS (at documentation time)
+  Opportunities: 476 (468 active)   Sources: Internshala 91, LinkedIn 230, Indeed 59, FreshersNow 88, demo 4
+  Automations: 10 Robot suites + 1 Python runner + 6 CLI jobs (+1 retired)
+  Tests: 206 Python (147 backend + 59 bot) + 11 frontend; ESLint clean
+  Endpoints: about 50   Models: 9   One-click batch limit: 3   Auto-fill confidence threshold: 0.75
+  Resume limits: .pdf/.docx, 5 MB   Heartbeat timeout: 120 s   Resume bot timeout: 180 s   Robot wait for upload text: 90 s
+
+COMMANDS
+  start.bat                                       (migrate + Django :8000 + Vite :5173)
+  venv\Scripts\python manage.py run_bots          (all scrapers + housekeeping)
+  venv\Scripts\python -m robot --outputdir rpa_bots rpa_bots\internshala_internships.robot
+  venv\Scripts\python manage.py schedule_bots --daily 09:30
+  venv\Scripts\python manage.py seed_demo_internships
+  venv\Scripts\python manage.py test api rpa_bots.application.tests
+  cd frontend && npm test && npm run lint
+
+DEMO ORDER (5 minutes)
+  1. Dashboard: show collected opportunities, alerts.  2. Profile: fetch/upload resume, show auto-filled details.
+  3. Internships: scores + matched/missing skills.  4. Dashboard Automatic Applications: click Apply Automatically on a demo internship.
+  5. Watch Chrome fill the form; show Applications history: status, confirmation, screenshots, what was submitted.
+  6. Show the CAPTCHA demo = BLOCKED and a Needs Review case.  7. Admin: bot runs + application statistics (anonymised).
+
+WHERE THINGS ARE
+  Scrapers: rpa_bots/*.robot, rpa_bots/site_parsers.py      Resume bot: rpa_bots/resume_from_explorer.robot, windows_explorer.py
+  Application bot: rpa_bots/application/                    Backend logic: api/services/        API views: api/views_*.py
+  Frontend: frontend/src/pages, components                   Docs: README.md, docs/*.md, docs/ScholarSync_Project_Documentation*.docx
+
+=====================================================================================
+ END OF FILE - Good luck. Be honest, be specific, and always point to the code.
+=====================================================================================

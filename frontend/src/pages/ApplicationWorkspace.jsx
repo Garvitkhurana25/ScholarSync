@@ -265,7 +265,7 @@ export default function ApplicationWorkspace() {
           </div>
         ) : (
           <p className="text-sm text-rust-500">
-            No resume selected. <Link to="/profile" className="underline">Upload one on your profile</Link> or set a resume folder.
+            Please upload your resume in your <Link to="/profile" className="underline">profile</Link>.
           </p>
         )}
         {resumeOptions && (

@@ -70,6 +70,9 @@ def generate_answers(profile, internship):
 
     experience = _first_sentences(sections.get('experience', ''), limit=3, max_chars=400)
     summary = _first_sentences(sections.get('summary', ''), limit=2)
+    # Text before the first recognised header can be a contact line or grades, not a summary.
+    if re.search(r'@|\||cgpa|percent|passout', summary, re.I):
+        summary = ''
 
     answers = {}
 

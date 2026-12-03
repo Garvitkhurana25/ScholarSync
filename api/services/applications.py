@@ -112,16 +112,32 @@ def resume_options(profile):
     return options
 
 
+def resume_is_usable(application):
+    """True only when the selected resume still exists and is still the student's own.
+
+    A saved choice is ignored if its file is gone, or if it points at the profile
+    resume but the student has since removed it - so a stale snapshot is never
+    shown (or uploaded) as "the selected resume".
+    """
+    path = application.resume_path
+    if not path or not os.path.isfile(path):
+        return False
+    if application.resume_source == 'profile' and not application.student.has_resume():
+        return False
+    return True
+
+
 def select_resume(application, source=None, path=None):
-    """Point the application at a resume. Defaults to the profile resume, else
-    the best file on disk (same heuristic as the resume bot)."""
+    """Point the application at a resume. By default ONLY the resume the student
+    uploaded to their profile is used - nothing is picked automatically from disk;
+    a file from their resume folders is used only when they choose it explicitly."""
     profile = application.student
     if source is None:
-        source = 'profile' if profile.has_resume() else 'disk'
+        source = 'profile'
 
     if source == 'profile':
         if not profile.has_resume():
-            raise ApplicationError('No resume has been uploaded to your profile yet.')
+            raise ApplicationError('Please upload your resume in your profile.')
         try:
             resolved = profile.resume.path
         except (ValueError, NotImplementedError):
@@ -214,8 +230,8 @@ def start_automation(application):
         raise ApplicationError('Browser automation is already running.', 409)
 
     refresh_match(application)
-    if not application.resume_path or not os.path.isfile(application.resume_path):
-        raise ApplicationError('Select a resume before starting the automation.')
+    if not resume_is_usable(application):
+        raise ApplicationError('Please upload your resume in your profile.')
     candidate = build_candidate(application.student)
     missing = [k for k in ('name', 'email') if not candidate.get(k)]
     if missing:
@@ -531,6 +547,8 @@ def auto_apply(profile, internship_ids):
     unsupported | not_found."""
     if not profile.auto_apply_enabled:
         raise ApplicationError('Auto Apply is switched off in your settings.')
+    if not profile.has_resume():
+        raise ApplicationError('Please upload your resume in your profile.')
     ids = list(dict.fromkeys(internship_ids))
     if not ids:
         raise ApplicationError('Select at least one internship.')

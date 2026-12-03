@@ -69,6 +69,17 @@ Outcomes: `filled`, `applied_review`, `submitted`, `submit_unconfirmed`, `failed
 `/admin/applications/` (counts, top sources, recent, failures — anonymised), `/admin/applications/<id>/logs/`
 (events and field metadata, never values).
 
+## Admin data export
+
+`GET /api/admin/export/?fmt=xlsx|pdf[&sections=summary,opportunities,bot_runs,applications,users]` (staff only)
+downloads a report; `GET /api/admin/export/?options=1` lists the formats and sections for the dialog. (The
+parameter is `fmt`, not `format`, because DRF reserves `?format=` for content negotiation.)
+
+Only reporting data is exported: totals, opportunities (no descriptions), bot runs, anonymised applications
+("Student #id", no field values) and users (username, role, dates, counts). Never exported: password hashes,
+sessions, bot tokens, the SMTP password, resumes, saved answers, form values, and candidate email / phone / links.
+Spreadsheet cells that start with `= + - @` are escaped to prevent formula injection.
+
 ## Demo pages (development only)
 
 `/demo-sites/<acme|northwind|globex|securecorp>/` — public application forms; `/demo-sites/received/` (loopback)

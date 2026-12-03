@@ -198,36 +198,73 @@ class ResumeTests(TestCase):
         self.assertIn('python', profile.resume_keywords['technical_skills'])
         self.assertEqual(Notification.objects.count(), 1)
 
-    @override_settings(EMAIL_BACKEND=LOCMEM)
-    def test_resume_reupload_reactivates_alerts(self):
-        """A resume (re)upload re-alerts every matching opportunity even when
-        the pair was already notified and marked read (the force path)."""
+    def _reupload_setup(self):
         opp = Opportunity.objects.create(
             title='Python Intern', opportunity_type='Internship',
             description='python scripting', application_link='http://x/rr1')
         user = User.objects.create_user('reuploader', 'r@r.com', 'secret123')
-        profile = StudentProfile.objects.create(user=user, full_name='RU')
+        StudentProfile.objects.create(user=user, full_name='RU')
         client = Client()
         client.force_login(user)
+        client.post('/api/profile/resume/', {'resume': self.make_docx('python analyst')}, format='multipart')
+        return opp, client
 
-        client.post('/api/profile/resume/', {'resume': self.make_docx('python analyst')},
-                    format='multipart')
+    @override_settings(EMAIL_BACKEND=LOCMEM)
+    def test_resume_rerun_does_not_realert_or_unread_old_matches(self):
+        """Re-running the resume alerts/emails only NEW matches; an alert the
+        student already read stays read and is not emailed again."""
+        opp, client = self._reupload_setup()
         note = Notification.objects.get()
         self.assertFalse(note.is_read)
         self.assertEqual(len(mail.outbox), 1)
-
-        # Mark read, then re-upload: the alert must come back fresh.
         client.post(f'/api/notifications/{note.pk}/read/', content_type='application/json')
-        before = Notification.objects.get().sent_at
-        self.assertTrue(Notification.objects.get().is_read)
+        sent_at = Notification.objects.get().sent_at
 
-        client.post('/api/profile/resume/', {'resume': self.make_docx('python analyst v2')},
-                    format='multipart')
+        client.post('/api/profile/resume/', {'resume': self.make_docx('python analyst v2')}, format='multipart')
         note.refresh_from_db()
-        self.assertEqual(Notification.objects.count(), 1)  # still one row per pair
-        self.assertFalse(note.is_read)                     # reset to unread
-        self.assertGreaterEqual(note.sent_at, before)      # timestamp bumped
-        self.assertEqual(len(mail.outbox), 2)              # emailed again
+        self.assertEqual(Notification.objects.count(), 1)
+        self.assertTrue(note.is_read)                 # not resurrected as unread
+        self.assertEqual(note.sent_at, sent_at)       # not bumped
+        self.assertEqual(len(mail.outbox), 1)         # not emailed again
+
+    @override_settings(EMAIL_BACKEND=LOCMEM)
+    def test_resume_rerun_alerts_only_the_new_match(self):
+        opp, client = self._reupload_setup()
+        old = Notification.objects.get()
+        client.post(f'/api/notifications/{old.pk}/read/', content_type='application/json')
+        new_opp = Opportunity.objects.create(
+            title='Python Data Intern', opportunity_type='Internship',
+            description='python pandas', application_link='http://x/rr2')
+
+        client.post('/api/profile/resume/', {'resume': self.make_docx('python analyst')}, format='multipart')
+        self.assertEqual(Notification.objects.count(), 2)
+        self.assertTrue(Notification.objects.get(opportunity=opp).is_read)
+        fresh = Notification.objects.get(opportunity=new_opp)
+        self.assertFalse(fresh.is_read)
+        self.assertEqual(len(mail.outbox), 2)         # one email for the one new match
+        self.assertIn('Python Data Intern', mail.outbox[1].body)
+
+    @override_settings(EMAIL_BACKEND=LOCMEM)
+    def test_resume_rerun_clears_alerts_that_no_longer_apply(self):
+        opp, client = self._reupload_setup()
+        self.assertEqual(Notification.objects.count(), 1)
+        # A different resume that no longer matches the opportunity -> the old alert goes away.
+        client.post('/api/profile/resume/', {'resume': self.make_docx('cooking baking pastry')}, format='multipart')
+        self.assertEqual(Notification.objects.count(), 0)
+
+    @override_settings(EMAIL_BACKEND=LOCMEM)
+    def test_resume_rerun_clears_alerts_for_expired_opportunities(self):
+        opp, client = self._reupload_setup()
+        Opportunity.objects.filter(pk=opp.pk).update(status='expired')
+        client.post('/api/profile/resume/', {'resume': self.make_docx('python analyst')}, format='multipart')
+        self.assertEqual(Notification.objects.count(), 0)
+
+    @override_settings(EMAIL_BACKEND=LOCMEM)
+    def test_profile_edit_does_not_clear_alerts(self):
+        """Only a resume re-run syncs; ordinary profile edits never delete alerts."""
+        opp, client = self._reupload_setup()
+        client.put('/api/profile/', {'full_name': 'Renamed', 'skills': 'cooking'}, content_type='application/json')
+        self.assertEqual(Notification.objects.count(), 1)
 
     @override_settings(EMAIL_BACKEND=LOCMEM)
     def test_editing_resume_keywords_triggers_match(self):

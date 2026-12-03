@@ -88,11 +88,11 @@ def resume_keywords(text):
 # normalized line (lowercased, punctuation stripped), so "TECHNICAL SKILLS",
 # "Technical Skills" and "technical skills" all count as a header.
 SECTION_PATTERNS = {
-    'summary': r'(summary|profile|career objective|objective|about( me)?)',
+    'summary': r'((professional |profile |career |executive )?summary|profile|career objective|objective|about( me)?)',
     'skills': r'(technical skills?|skills?|core competencies?|competencies?|technologies|tech skills)',
     'projects': r'(projects?|academic projects?|personal projects?|major projects?)',
     'experience': r'(work experience|professional experience|experience|employment history|work history|internships?)',
-    'education': r'(education|academics?|academic background|qualifications?)',
+    'education': r'(education|academics?|academic (background|details)|qualifications?)',
 }
 SECTION_ORDER = ('summary', 'skills', 'projects', 'experience', 'education')
 
